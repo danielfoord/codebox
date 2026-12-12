@@ -16,14 +16,24 @@ impl Sandbox {
         let container = Container {
             name: format!("codebox-job-{}", uuid::Uuid::new_v4()),
         };
-        let output = Command::new("docker")
+        let mut command = Command::new("docker");
+        command
             .args(["run", "--detach", "--rm", "--name", &container.name])
             .args(["--runtime", &self.runtime])
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
             .args(["--memory", "1g", "--memory-swap", "1g", "--cpus", "1"])
-            .args(["--pids-limit", "256"])
-            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
+            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"]);
+        if self.runtime == "runsc" {
+            // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
+            // so --pids-limit doesn't bound them. Its kernel does enforce RLIMIT_NPROC, per sandbox.
+            command.args(["--ulimit", "nproc=256"]);
+        } else {
+            // Under runc, RLIMIT_NPROC would count the sandbox user's processes across every job on the
+            // host; the pids cgroup is per container.
+            command.args(["--pids-limit", "256"]);
+        }
+        let output = command
             .arg(&self.image)
             .stdin(Stdio::null())
             .output()

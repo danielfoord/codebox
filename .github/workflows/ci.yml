@@ -81,6 +81,19 @@ jobs:
             - name: Install toolchain
               run: rustup show active-toolchain || rustup toolchain install
 
+            # Production runs user code under gVisor, so the sandbox tests do too.
+            - name: Install gVisor
+              working-directory: ${{ runner.temp }}
+              run: |
+                  url=https://storage.googleapis.com/gvisor/releases/release/latest/$(uname -m)
+                  wget -q "$url/gvisor.tar.zstd" "$url/gvisor.tar.zstd.sha512"
+                  sha512sum -c gvisor.tar.zstd.sha512
+                  sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin
+                  sudo /usr/local/bin/runsc install
+                  sudo systemctl reload docker
+                  runsc --version | head -1
+                  docker run --rm --runtime=runsc busybox uname -r | grep gvisor
+
             # Service containers can't take a command, and NATS needs `-js`, so start it by hand.
             - name: Start NATS
               run: docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15.3-alpine -js
@@ -118,8 +131,10 @@ jobs:
                   cache-from: type=gha,scope=sandbox
                   cache-to: type=gha,scope=sandbox,mode=max
 
-            - name: Sandbox and NATS integration tests
+            - name: Sandbox and NATS integration tests (gVisor)
               run: cargo test --test sandbox --test worker -- --ignored
+              env:
+                  RUNNER_RUNTIME: runsc
 
     frontend:
         name: Frontend
