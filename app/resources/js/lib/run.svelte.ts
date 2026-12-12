@@ -98,7 +98,22 @@ function csrfToken(): string {
     return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
 }
 
-async function post(url: string, body?: unknown): Promise<Response> {
+/** Body of `POST /runs`. */
+interface NewRun {
+    mode: Mode;
+    files: ProjectFile[];
+}
+
+/** `POST /runs` responses: 202 with the run's id, or an error with the reason. */
+interface Queued {
+    run_id: string;
+}
+
+interface Refusal {
+    message?: string;
+}
+
+async function post(url: string, body?: NewRun): Promise<Response> {
     return fetch(url, {
         method: 'POST',
         headers: {
@@ -136,7 +151,7 @@ export class RunSession {
         if (!response.ok) {
             const message = await response
                 .json()
-                .then((body: { message?: string }) => body.message)
+                .then((body: Refusal) => body.message)
                 .catch(() => undefined);
             this.state = reduce(this.state, {
                 type: 'failed',
@@ -145,15 +160,16 @@ export class RunSession {
             return;
         }
 
-        const { run_id: id } = (await response.json()) as { run_id: string };
+        const queued: Queued = await response.json();
+        const id = queued.run_id;
         this.#id = id;
         // EventSource reconnects on its own after a dropped connection, sending Last-Event-ID so the
         // server resumes where it left off.
         const source = new EventSource(`/runs/${id}/events`);
         this.#source = source;
-        source.addEventListener('run', (message) => {
+        source.addEventListener('run', (message: MessageEvent<string>) => {
             if (this.#id !== id) return;
-            const event = JSON.parse((message as MessageEvent<string>).data) as RunEvent;
+            const event: RunEvent = JSON.parse(message.data);
             this.state = reduce(this.state, event);
             if (isFinal(event)) this.#close();
         });
