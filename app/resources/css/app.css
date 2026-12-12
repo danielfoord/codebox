@@ -1,4 +1,7 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource-variable/jetbrains-mono';
 
 @source '../js';
 
@@ -6,9 +9,20 @@
 @source not '../../storage';
 @source not '../../target';
 
+/* Brand tokens: see the "Codebox screens and branding" design (Brand page). */
 @theme {
-    --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+    --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Space Grotesk Variable', 'Inter Variable', ui-sans-serif, sans-serif;
+    --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --color-ember: #f97316;
+    --color-ember-deep: #c2410c;
+    --color-ink: #09090b;
+    --color-panel: #0c0c0e;
+    --color-paper: #fafaf9;
+    --color-gutter: #82828b;
+}
+
+body {
+    background: var(--color-ink);
 }

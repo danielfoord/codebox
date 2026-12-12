@@ -4,7 +4,13 @@
 
     import { languageFor, type ProjectFile, type Workspace } from '../lib/workspace.svelte';
 
-    let { workspace }: { workspace: Workspace } = $props();
+    interface Props {
+        workspace: Workspace;
+        /** The cursor's 1-based line and column, for the status bar. */
+        cursor?: { line: number; column: number };
+    }
+
+    let { workspace, cursor = $bindable({ line: 1, column: 1 }) }: Props = $props();
 
     let container: HTMLDivElement;
     let monaco = $state<typeof Monaco | null>(null);
@@ -26,11 +32,25 @@
                 theme: 'codebox',
                 automaticLayout: true,
                 fontSize: 14,
+                lineHeight: 24,
+                fontFamily: "'JetBrains Mono Variable', ui-monospace, Menlo, monospace",
+                fontLigatures: false,
+                padding: { top: 14 },
+                lineNumbersMinChars: 3,
+                hideCursorInOverviewRuler: true,
+                overviewRulerBorder: false,
                 tabSize: 4,
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 fixedOverflowWidgets: true,
             });
+            editor.onDidChangeCursorPosition(({ position }) => {
+                cursor = { line: position.lineNumber, column: position.column };
+            });
+            // Monaco measures glyphs once; remeasure when the self-hosted font finishes loading.
+            void document.fonts
+                .load("14px 'JetBrains Mono Variable'")
+                .then(() => !destroyed && monaco?.editor.remeasureFonts());
         });
         return () => {
             destroyed = true;

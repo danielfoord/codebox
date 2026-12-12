@@ -107,6 +107,18 @@ export function describe(state: RunState): string {
     }
 }
 
+export type Tone = 'neutral' | 'progress' | 'success' | 'danger';
+
+/** How the status line is coloured: always alongside describe()'s words, never instead of them. */
+export function tone(state: RunState): Tone {
+    if (state.phase === 'idle') return 'neutral';
+    if (state.phase !== 'finished') return 'progress';
+    const exit = state.exit;
+    if (!exit) return 'danger';
+    if (exit.cancelled) return 'neutral';
+    return exit.timed_out || exit.code !== 0 ? 'danger' : 'success';
+}
+
 /** Laravel puts the CSRF token in the XSRF-TOKEN cookie; `fetch` has to send it back itself. */
 function csrfToken(): string {
     const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='));

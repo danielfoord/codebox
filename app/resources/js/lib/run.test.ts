@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vite-plus/test';
 
-import { describe, idle, isFinal, reduce, type RunEvent, type RunState } from './run.svelte';
+import { describe, idle, isFinal, reduce, tone, type RunEvent, type RunState } from './run.svelte';
 
 const exited = (overrides: Partial<Extract<RunEvent, { type: 'exited' }>> = {}): RunEvent => ({
     type: 'exited',
@@ -90,5 +90,18 @@ group('describe', () => {
             'Already formatted',
         );
         expect(describe(play([exited({ stage: 'building', code: 1 })], format))).toBe('rustfmt failed in 0.4s');
+    });
+});
+
+group('tone', () => {
+    it('colours progress, success, failure and stops', () => {
+        expect(tone(idle)).toBe('neutral');
+        expect(tone(play([{ type: 'queued' }]))).toBe('progress');
+        expect(tone(play([{ type: 'stage', stage: 'running' }]))).toBe('progress');
+        expect(tone(play([exited()]))).toBe('success');
+        expect(tone(play([exited({ stage: 'building', code: 101 })]))).toBe('danger');
+        expect(tone(play([exited({ code: null, timed_out: true })]))).toBe('danger');
+        expect(tone(play([exited({ code: null, cancelled: true })]))).toBe('neutral');
+        expect(tone(play([{ type: 'failed', message: 'x' }]))).toBe('danger');
     });
 });
