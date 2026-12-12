@@ -105,10 +105,11 @@ sequenceDiagram
     end
 ```
 
-1. **Submit.** Web validates the project with the shared `codebox-protocol` crate, generates an unguessable run id (UUID v4), and publishes the job with `Nats-Msg-Id` set to the run id, so a retried publish isn't queued twice. It answers `202 {run_id}` at once. If the queue is full, the publish is rejected and web returns 429.
+1. **Submit.** Web validates the project with the shared `codebox-protocol` crate, generates an unguessable run id (UUID v4), publishes the job with `Nats-Msg-Id` set to the run id, so a retried publish isn't queued twice, and publishes a `queued` event so the stream has something to show at once. It answers `202 {run_id}`. If the queue is full, the publish is rejected and web returns 429.
 2. **Stream.** The browser opens an `EventSource` on `/runs/{id}/events`. Web serves it with Laravel's `EventStream`, fed by an ordered JetStream consumer filtered to `runs.{id}.events`. Events are stored in the stream, so a browser that connects late, or reconnects with `Last-Event-ID` (the stream sequence), replays everything it missed. The response ends after the final event.
-3. **Execute.** A runner pulls a job only when it has a free slot, so extra work waits in the queue instead of being refused, and adding runners adds capacity. It starts one container per job and drives it with `docker exec`, one stage at a time, so each stage has its own timeout, exit code and stage event.
+3. **Execute.** A runner pulls a job only when it has a free slot, so extra work waits in the queue instead of being refused, and adding runners adds capacity. It starts one idle container per job and drives it with `docker exec`, one stage at a time (extract → build → run, or test-build → test), so each stage has its own timeout, exit code and stage event.
 4. **Finish.** The runner publishes the final event, acks the job, and removes the container.
+5. **Shutdown.** On SIGTERM a runner stops pulling, finishes its open pull (at most 2 s) and hands back anything it brings (nak), then lets jobs in progress finish. Its stop grace period (75 s) covers the longest job.
 
 ### Job lifecycle
 
@@ -133,7 +134,7 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-`timed_out` and `cancelled` are reported as `exited` events with a flag set; `failed` means the platform broke, not the user's code. A job whose runner dies mid-run is redelivered once.
+`timed_out` and `cancelled` are reported as `exited` events with a flag set; `failed` means the platform broke, not the user's code. A job whose runner dies mid-run is redelivered once; output from the lost attempt may appear before the retry's.
 
 ### NATS layout
 
@@ -148,13 +149,14 @@ Services create streams and consumers at startup with idempotent `get_or_create`
 
 ### Messages
 
-Defined once in `crates/protocol` and used by both web and runner. All are JSON.
+Defined once in `crates/protocol` and used by both web and runner. All are JSON. A run id must be a canonical lowercase UUID, which keeps it unguessable and safe to embed in a subject.
 
 ```jsonc
 // runs.jobs
 { "run_id": "6f1c…", "mode": "run", "files": [{ "path": "src/main.rs", "content": "fn main() {}" }] }
 
 // runs.{id}.events: one of
+{ "type": "queued" }                                     // published by web
 { "type": "stage", "stage": "building" }                 // building | running
 { "type": "output", "stream": "stderr", "data": "   Compiling playground…\n" }
 { "type": "exited", "stage": "running", "code": 0, "duration_ms": 412,
