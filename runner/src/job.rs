@@ -52,7 +52,9 @@ pub async fn run_job(
         stderr: Budget::default(),
     };
     let outcome = job.drive(project, mode, started).await;
-    container.kill().await;
+    // Removal happens in the background (Drop), so the final event isn't held up by it.
+    drop(job);
+    drop(container);
     outcome.unwrap_or_else(|error| {
         tracing::error!(%error, "job failed");
         RunEvent::Failed {
@@ -143,14 +145,23 @@ impl<C: Future<Output = ()>> Job<'_, C> {
         ));
 
         let end = tokio::select! {
-            status = child.wait() => StageEnd::Exited(status?.code()),
-            () = tokio::time::sleep(limit) => StageEnd::TimedOut,
+            // Cancel first: a cancel that arrived while the container was starting wins over the stage.
+            biased;
             () = &mut self.cancel => StageEnd::Cancelled,
+            () = tokio::time::sleep(limit) => StageEnd::TimedOut,
+            status = child.wait() => StageEnd::Exited(status?.code()),
         };
         if !matches!(end, StageEnd::Exited(_)) {
-            // Removing the container ends the stage; its output pipes then close.
+            // Killing the container ends the stage. The `docker exec` client can still take seconds to
+            // notice (it may wait for the daemon's cleanup of the dead container), so don't wait on it for
+            // long: kill the client too, which closes the output pipes.
             self.container.kill().await;
-            let _ = child.wait().await;
+            if tokio::time::timeout(Duration::from_secs(1), child.wait())
+                .await
+                .is_err()
+            {
+                let _ = child.kill().await;
+            }
         }
         self.stdout = stdout.await.unwrap_or(self.stdout);
         self.stderr = stderr.await.unwrap_or(self.stderr);

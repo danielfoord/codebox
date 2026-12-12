@@ -27,6 +27,8 @@ pub fn files(files: &[(&str, &str)]) -> Vec<File> {
 pub struct Run {
     pub timeline: Vec<(Duration, RunEvent)>,
     pub finished_at: Duration,
+    /// When the test asked for the run to be cancelled, if it did.
+    pub cancelled_at: Option<Duration>,
 }
 
 pub struct Exit {
@@ -58,6 +60,14 @@ impl Run {
 
     pub fn stderr(&self) -> String {
         self.output(OutputStream::Stderr)
+    }
+
+    /// When the run entered `stage`.
+    pub fn stage_at(&self, stage: Stage) -> Option<Duration> {
+        self.timeline
+            .iter()
+            .find(|(_, event)| *event == RunEvent::Stage { stage })
+            .map(|(at, _)| *at)
     }
 
     pub fn stages(&self) -> Vec<Stage> {
