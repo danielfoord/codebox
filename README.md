@@ -8,6 +8,9 @@ A multi-file Rust sandbox for the web. Laravel for Rust + Inertia/Svelte, self-h
 - `runner/` — sandbox orchestration service (phase 2).
 - `sandbox/` — toolchain image user code compiles in (phase 2).
 - `deploy/` — production docker compose stack, Caddy, deploy script.
+- `docs/architecture.md` — design and decisions.
+
+Work is tracked as epics + sub-issues on the [project board](https://github.com/users/danielfoord/projects/8).
 
 ## Local development
 
