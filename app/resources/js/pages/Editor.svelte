@@ -4,6 +4,7 @@
     import MonacoEditor from '../components/MonacoEditor.svelte';
     import OutputPanel from '../components/OutputPanel.svelte';
     import Splitter from '../components/Splitter.svelte';
+    import { RunSession, type Mode } from '../lib/run.svelte';
     import { Workspace, type ProjectFile } from '../lib/workspace.svelte';
 
     interface Props {
@@ -28,6 +29,21 @@
         return () => clearTimeout(timer);
     });
 
+    const run = new RunSession();
+
+    function start(mode: Mode) {
+        void run.start(mode, $state.snapshot(workspace.files));
+    }
+
+    // Ctrl/Cmd+Enter runs the project from anywhere. Handled while capturing, before Monaco (which binds
+    // it to "insert line below") sees it.
+    function onkeydowncapture(event: KeyboardEvent) {
+        if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!run.busy) start('run');
+    }
+
     function reset() {
         if (confirm('Discard all unsaved changes?')) workspace.discardDraft();
     }
@@ -40,17 +56,32 @@
     <title>Codebox</title>
 </svelte:head>
 
-<svelte:window onpagehide={() => workspace.persist()} />
+<svelte:window onpagehide={() => workspace.persist()} {onkeydowncapture} />
 
 <div class="flex h-screen flex-col bg-zinc-950 text-zinc-200">
     <header class="flex shrink-0 items-center gap-3 border-b border-zinc-800 px-4 py-2">
         <span class="font-semibold tracking-tight">Codebox</span>
         <div class="ml-4 flex gap-2">
-            <button type="button" class="{button} bg-orange-600 text-white hover:bg-orange-500" disabled title="Coming soon">
-                ▶ Run
+            {#if run.busy}
+                <button type="button" class="{button} bg-red-700 text-white hover:bg-red-600" onclick={() => run.stop()}>
+                    ■ Stop
+                </button>
+            {:else}
+                <button
+                    type="button"
+                    class="{button} bg-orange-600 text-white hover:bg-orange-500"
+                    title="Run (Ctrl/⌘+Enter)"
+                    onclick={() => start('run')}
+                >
+                    ▶ Run
+                </button>
+            {/if}
+            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('build')}>
+                Build
             </button>
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled title="Coming soon">Build</button>
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled title="Coming soon">Test</button>
+            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('test')}>
+                Test
+            </button>
         </div>
         <div class="ml-auto flex gap-2">
             {#if workspace.hasChanges}
@@ -83,7 +114,7 @@
                 label="Resize output panel"
             />
             <section class="shrink-0" style:height="{panelHeight}px" aria-label="Output">
-                <OutputPanel />
+                <OutputPanel run={run.state} onclear={() => run.clear()} />
             </section>
         </main>
     </div>

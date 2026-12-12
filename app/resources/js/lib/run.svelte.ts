@@ -1,0 +1,175 @@
+import type { ProjectFile } from './workspace.svelte';
+
+export type Mode = 'run' | 'build' | 'test';
+export type Stage = 'building' | 'running';
+export type OutputStream = 'stdout' | 'stderr';
+
+export interface Exited {
+    type: 'exited';
+    stage: Stage;
+    code: number | null;
+    duration_ms: number;
+    timed_out: boolean;
+    cancelled: boolean;
+    truncated: boolean;
+}
+
+/** Events from `GET /runs/{id}/events`, as defined in crates/protocol. */
+export type RunEvent =
+    | { type: 'queued' }
+    | { type: 'stage'; stage: Stage }
+    | { type: 'output'; stream: OutputStream; data: string }
+    | Exited
+    | { type: 'failed'; message: string };
+
+export interface Chunk {
+    stream: OutputStream;
+    data: string;
+}
+
+export type Phase = 'idle' | 'submitting' | 'queued' | Stage | 'finished';
+
+export interface RunState {
+    phase: Phase;
+    mode: Mode | null;
+    /** Output in arrival order; consecutive writes to the same stream are merged. */
+    chunks: Chunk[];
+    exit: Exited | null;
+    /** Why the run couldn't start or didn't finish (validation, queue full, platform failure). */
+    error: string | null;
+}
+
+export const idle: RunState = { phase: 'idle', mode: null, chunks: [], exit: null, error: null };
+
+export function isFinal(event: RunEvent): boolean {
+    return event.type === 'exited' || event.type === 'failed';
+}
+
+/** Applies one event to a run's state. Pure, so the panel's behaviour is unit-tested without a server. */
+export function reduce(state: RunState, event: RunEvent): RunState {
+    switch (event.type) {
+        case 'queued':
+            return { ...state, phase: 'queued' };
+        case 'stage':
+            return { ...state, phase: event.stage };
+        case 'output': {
+            const last = state.chunks.at(-1);
+            const chunks =
+                last?.stream === event.stream
+                    ? [...state.chunks.slice(0, -1), { stream: event.stream, data: last.data + event.data }]
+                    : [...state.chunks, { stream: event.stream, data: event.data }];
+            return { ...state, chunks };
+        }
+        case 'exited':
+            return { ...state, phase: 'finished', exit: event };
+        case 'failed':
+            return { ...state, phase: 'finished', error: event.message };
+    }
+}
+
+/** A one-line summary of how the run ended, or what it's doing. */
+export function describe(state: RunState): string {
+    switch (state.phase) {
+        case 'idle':
+            return '';
+        case 'submitting':
+        case 'queued':
+            return 'Queued…';
+        case 'building':
+            return 'Building…';
+        case 'running':
+            return state.mode === 'test' ? 'Testing…' : 'Running…';
+        case 'finished': {
+            const exit = state.exit;
+            if (!exit) return 'Failed';
+            const seconds = `${(exit.duration_ms / 1000).toFixed(1)}s`;
+            if (exit.cancelled) return `Stopped after ${seconds}`;
+            if (exit.timed_out)
+                return `Timed out ${exit.stage === 'building' ? 'building' : 'running'} after ${seconds}`;
+            if (exit.stage === 'building' && exit.code !== 0) return `Build failed in ${seconds}`;
+            return `Exited with code ${exit.code ?? '?'} in ${seconds}`;
+        }
+    }
+}
+
+/** Laravel puts the CSRF token in the XSRF-TOKEN cookie; `fetch` has to send it back itself. */
+function csrfToken(): string {
+    const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='));
+    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
+}
+
+async function post(url: string, body?: unknown): Promise<Response> {
+    return fetch(url, {
+        method: 'POST',
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-XSRF-TOKEN': csrfToken(),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+}
+
+/** One run at a time: queues it, follows its events, and can stop it. */
+export class RunSession {
+    state = $state<RunState>(idle);
+
+    #id: string | null = null;
+    #source: EventSource | null = null;
+
+    get busy(): boolean {
+        return this.state.phase !== 'idle' && this.state.phase !== 'finished';
+    }
+
+    async start(mode: Mode, files: ProjectFile[]): Promise<void> {
+        if (this.busy) return;
+        this.#close();
+        this.state = { ...idle, phase: 'submitting', mode };
+
+        let response: Response;
+        try {
+            response = await post('/runs', { mode, files });
+        } catch {
+            this.state = reduce(this.state, { type: 'failed', message: "Couldn't reach the server." });
+            return;
+        }
+        if (!response.ok) {
+            const message = await response
+                .json()
+                .then((body: { message?: string }) => body.message)
+                .catch(() => undefined);
+            this.state = reduce(this.state, {
+                type: 'failed',
+                message: message ?? `The run was refused (${response.status}).`,
+            });
+            return;
+        }
+
+        const { run_id: id } = (await response.json()) as { run_id: string };
+        this.#id = id;
+        // EventSource reconnects on its own after a dropped connection, sending Last-Event-ID so the
+        // server resumes where it left off.
+        const source = new EventSource(`/runs/${id}/events`);
+        this.#source = source;
+        source.addEventListener('run', (message) => {
+            if (this.#id !== id) return;
+            const event = JSON.parse((message as MessageEvent<string>).data) as RunEvent;
+            this.state = reduce(this.state, event);
+            if (isFinal(event)) this.#close();
+        });
+    }
+
+    async stop(): Promise<void> {
+        if (!this.busy || !this.#id) return;
+        await post(`/runs/${this.#id}/cancel`).catch(() => undefined);
+    }
+
+    clear(): void {
+        if (!this.busy) this.state = idle;
+    }
+
+    #close(): void {
+        this.#source?.close();
+        this.#source = null;
+    }
+}
