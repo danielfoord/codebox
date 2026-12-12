@@ -10,6 +10,9 @@ publish = false
 name = "app"
 
 [dependencies]
+async-nats = "0.53.0"
+codebox-protocol = { path = "../crates/protocol", features = ["jetstream"] }
+futures = "0.3.34"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }

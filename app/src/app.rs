@@ -1,9 +1,11 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use crate::config::services::Nats;
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
 use crate::routes;
+use crate::services::runs::Runs;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -20,6 +22,15 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
+        })
+        .with_services(|app| {
+            // Connected on first use; a failed connection fails that request and the next one retries.
+            app.singleton(async |app| {
+                let url = app.config().section::<Nats>().url.clone();
+                Runs::connect(&url)
+                    .await
+                    .map_err(|error| laravel::Error::msg(format!("connecting to NATS at {url}: {error}")))
+            });
         })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {

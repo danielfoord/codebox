@@ -42,7 +42,9 @@ jobs:
 
             - uses: docker/build-push-action@v7
               with:
-                  context: app
+                  # Repo root: the app depends on crates/protocol (see app/Dockerfile).
+                  context: .
+                  file: app/Dockerfile
                   platforms: linux/arm64
                   push: true
                   tags: |
