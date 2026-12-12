@@ -17,10 +17,11 @@ Work is tracked as epics + sub-issues on the [project board](https://github.com/
 Prerequisites: [devbox](https://www.jetify.com/devbox) (provides Rust, Node, go-task, mprocs) and Docker (Docker Desktop or OrbStack) for local infrastructure (`compose.yaml`: Postgres 19, later the sandbox runner).
 
 ```sh
-devbox shell      # enter the toolchain environment
-task setup        # first time only: Laravel CLI, app/.env + key, npm deps, Postgres in Docker, migrations
-task dev          # app at http://127.0.0.1:8000 (server, queue worker, Vite in mprocs)
+devbox shell
+task dev          # the whole stack in mprocs: Postgres, server, queue worker, Vite → http://127.0.0.1:8000
 ```
+
+The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps), and the server pane runs pending migrations on start. Quit mprocs with `q` to stop everything.
 
 Other tasks (`task --list` shows all):
 

@@ -7,23 +7,18 @@ tasks:
       - task --list
     silent: true
 
-  setup:
-    desc: 'One-time onboarding: Laravel CLI, app/.env with a key, npm deps, Postgres (Docker), migrations'
+  dev:
+    desc: 'Run the whole stack in mprocs: Postgres, server, queue worker, Vite. Sets up whatever is missing first.'
+    interactive: true
     preconditions:
-      - sh: command -v cargo && command -v task
+      - sh: command -v cargo && command -v mprocs
         msg: 'Run this inside `devbox shell`.'
+      - sh: docker info >/dev/null 2>&1
+        msg: Docker isn't running. Start Docker Desktop and try again.
     cmds:
       - task: laravel-cli
       - task: env
       - task: deps
-      - task: migrate
-      - echo 'Ready. Start the app with `task dev`.'
-
-  dev:
-    desc: Run the app (server, queue worker, Vite) in mprocs; starts and migrates Postgres first
-    deps: [migrate]
-    interactive: true
-    cmds:
       - mprocs
 
   migrate:
@@ -73,6 +68,18 @@ tasks:
     cmds:
       - docker compose up -d --wait db
 
+  db:wait:
+    desc: Wait until Postgres accepts connections (used by the mprocs panes)
+    cmds:
+      - |
+        for i in $(seq 1 60); do
+          docker compose exec -T db pg_isready -U postgres -d codebox -q 2>/dev/null && exit 0
+          sleep 1
+        done
+        echo "Postgres didn't become ready within 60s; check the db pane." >&2
+        exit 1
+    silent: true
+
   db:down:
     desc: Stop local infrastructure (data is kept)
     cmds:
@@ -110,5 +117,10 @@ tasks:
   deps:
     internal: true
     dir: app
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
     cmds:
       - npm ci --no-audit --no-fund

@@ -15,7 +15,7 @@
     "init_hook": [
       "export PATH=\"$HOME/.laravel/bin:$PATH\"",
       "rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install",
-      "command -v laravel >/dev/null || echo 'First time here? Run `task setup`.'"
+      "command -v laravel >/dev/null || echo 'First time here? `task dev` sets everything up and starts the stack.'"
     ]
   }
 }
