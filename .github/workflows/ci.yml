@@ -22,7 +22,7 @@ jobs:
         runs-on: ubuntu-latest
         services:
             postgres:
-                image: postgres:17-alpine
+                image: postgres:19-alpine
                 env:
                     POSTGRES_PASSWORD: password
                     POSTGRES_DB: codebox

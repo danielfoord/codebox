@@ -1,20 +1,20 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:24.12.0-bookworm-slim AS assets
+FROM node:26.11.1-trixie-slim AS assets
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM rust:1.100.1-bookworm AS server
+FROM rust:1.100.1-trixie AS server
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked && cp target/release/app /usr/local/bin/codebox
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
