@@ -1,80 +1,23 @@
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
-use serde::Serialize;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
-
-use crate::project::{Mode, Project};
-
-/// Bytes kept per stream; the rest is read and discarded so the job never blocks on a full pipe.
-pub const OUTPUT_LIMIT: usize = 64 * 1024;
-/// Outer bound for a whole job. The sandbox's own limits (45s build, 10s run) are tighter and exit 124.
-const WALL_TIMEOUT: Duration = Duration::from_secs(70);
-const TIMEOUT_EXIT: i32 = 124;
+use codebox_protocol::Project;
+use tokio::process::{Child, Command};
 
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub image: String,
-    /// Container runtime: `runsc` (gVisor) in production, `runc` where gVisor isn't available.
+    /// Container runtime: `runsc` (gVisor) in production, `runc` only where gVisor isn't available.
     pub runtime: String,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Outcome {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: Option<i32>,
-    pub timed_out: bool,
-    pub truncated: bool,
-    pub duration_ms: u64,
-}
-
 impl Sandbox {
-    pub async fn run(&self, project: &Project, mode: Mode) -> std::io::Result<Outcome> {
-        let started = Instant::now();
-        let container = Container::named(format!("codebox-job-{}", uuid::Uuid::new_v4()));
-        let mut child = self.command(&container.0, mode).spawn()?;
-
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        let source = project.source_tar();
-        let feed = tokio::spawn(async move {
-            // Dropping stdin afterwards closes it, which ends the tar stream inside the container.
-            let _ = stdin.write_all(&source).await;
-        });
-        let stdout = tokio::spawn(read_capped(child.stdout.take().expect("stdout is piped")));
-        let stderr = tokio::spawn(read_capped(child.stderr.take().expect("stderr is piped")));
-
-        let status = match tokio::time::timeout(WALL_TIMEOUT, child.wait()).await {
-            Ok(status) => Some(status?),
-            Err(_) => None,
+    /// Starts an idle job container. Stages then run inside it with [`Container::exec`].
+    pub async fn start(&self) -> std::io::Result<Container> {
+        let container = Container {
+            name: format!("codebox-job-{}", uuid::Uuid::new_v4()),
         };
-        if status.is_some() {
-            container.disarm();
-        } else {
-            drop(container);
-            let _ = child.wait().await;
-        }
-
-        let _ = feed.await;
-        let (stdout, stdout_truncated) = stdout.await.unwrap_or_default();
-        let (stderr, stderr_truncated) = stderr.await.unwrap_or_default();
-        let exit_code = status.and_then(|status| status.code());
-
-        Ok(Outcome {
-            stdout,
-            stderr,
-            exit_code,
-            timed_out: status.is_none() || exit_code == Some(TIMEOUT_EXIT),
-            truncated: stdout_truncated || stderr_truncated,
-            duration_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
-        })
-    }
-
-    fn command(&self, name: &str, mode: Mode) -> Command {
-        let mut command = Command::new("docker");
-        command
-            .args(["run", "--rm", "--interactive", "--name", name])
+        let output = Command::new("docker")
+            .args(["run", "--detach", "--rm", "--name", &container.name])
             .args(["--runtime", &self.runtime])
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
@@ -82,51 +25,117 @@ impl Sandbox {
             .args(["--pids-limit", "256"])
             .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
             .arg(&self.image)
-            .arg(mode.as_arg())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        command
+            .stdin(Stdio::null())
+            .output()
+            .await?;
+        if output.status.success() {
+            Ok(container)
+        } else {
+            // Nothing to clean up: the container never started.
+            std::mem::forget(container);
+            Err(std::io::Error::other(
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            ))
+        }
     }
 }
 
-/// Kills the container when dropped while still armed, e.g. on timeout or when the request is abandoned.
-struct Container(String);
+/// A running job container. Dropping it removes the container, whatever state the job is in.
+pub struct Container {
+    name: String,
+}
 
 impl Container {
-    fn named(name: String) -> Self {
-        Self(name)
+    /// Spawns `sandbox-stage <stage>` inside the container, with piped stdout and stderr, and stdin
+    /// piped too when `with_stdin`.
+    pub fn exec(&self, stage: &str, with_stdin: bool) -> std::io::Result<Child> {
+        let mut command = Command::new("docker");
+        command.arg("exec");
+        if with_stdin {
+            command.arg("--interactive");
+        }
+        command
+            .args([&self.name, "sandbox-stage", stage])
+            .stdin(if with_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
     }
 
-    fn disarm(self) {
-        std::mem::forget(self);
+    /// Removes the container now, which also ends any stage running in it.
+    pub async fn kill(&self) {
+        let _ = Command::new("docker")
+            .args(["rm", "--force", &self.name])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
     }
 }
 
 impl Drop for Container {
     fn drop(&mut self) {
         let _ = std::process::Command::new("docker")
-            .args(["kill", &self.0])
+            .args(["rm", "--force", &self.name])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
     }
 }
 
-async fn read_capped(mut reader: impl AsyncRead + Unpin) -> (String, bool) {
-    let mut kept = Vec::new();
-    let mut truncated = false;
-    let mut buffer = [0u8; 8192];
-    loop {
-        match reader.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let room = OUTPUT_LIMIT.saturating_sub(kept.len());
-                truncated |= read > room;
-                kept.extend_from_slice(&buffer[..read.min(room)]);
-            }
-        }
+/// The project's `src/` tree as a tar archive, with paths relative to `src/`.
+pub fn source_tar(project: &Project) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    for file in project.sources() {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(file.content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        let relative = file
+            .path
+            .strip_prefix("src/")
+            .expect("validated as a src/ path");
+        archive
+            .append_data(&mut header, relative, file.content.as_bytes())
+            .expect("writing to a Vec cannot fail");
     }
-    (String::from_utf8_lossy(&kept).into_owned(), truncated)
+    archive.into_inner().expect("writing to a Vec cannot fail")
+}
+
+#[cfg(test)]
+mod tests {
+    use codebox_protocol::File;
+
+    use super::*;
+
+    #[test]
+    fn archives_sources_relative_to_src() {
+        let files = vec![
+            File {
+                path: "src/main.rs".into(),
+                content: "mod util;\nfn main() {}\n".into(),
+            },
+            File {
+                path: "src/util.rs".into(),
+                content: String::new(),
+            },
+            File {
+                path: "Cargo.toml".into(),
+                content: "[dependencies]\n".into(),
+            },
+        ];
+        let tar = source_tar(&Project::validate(files).unwrap());
+        let mut archive = tar::Archive::new(tar.as_slice());
+        let paths: Vec<String> = archive
+            .entries()
+            .unwrap()
+            .map(|entry| entry.unwrap().path().unwrap().display().to_string())
+            .collect();
+        assert_eq!(paths, ["main.rs", "util.rs"]);
+    }
 }

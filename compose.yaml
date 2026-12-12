@@ -21,22 +21,36 @@ services:
       timeout: 3s
       retries: 30
 
+  nats:
+    image: nats:2.15.3-alpine
+    # JetStream on, monitoring (health endpoint) on 8222. Run jobs and events are short-lived, so no volume.
+    command: [-js, -m, '8222']
+    ports:
+      - 127.0.0.1:4222:4222
+    healthcheck:
+      test: [CMD-SHELL, wget -q -O /dev/null 'http://127.0.0.1:8222/healthz?js-enabled-only=true']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   runner:
     build:
       context: .
       dockerfile: runner/Dockerfile
     image: codebox-runner:dev
     environment:
-      RUNNER_TOKEN: ${RUNNER_TOKEN:-dev-runner-token}
+      NATS_URL: nats://nats:4222
       # gVisor (runsc) is Linux-only; Docker Desktop runs jobs with the default runtime.
       RUNNER_RUNTIME: ${RUNNER_RUNTIME:-runc}
       # Dev only: the runner refuses any runtime but runsc unless this is set. Never set it in production.
       RUNNER_ALLOW_INSECURE_RUNTIME: 'true'
       SANDBOX_IMAGE: codebox-sandbox:dev
-    ports:
-      - 127.0.0.1:8070:8070
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      nats: { condition: service_healthy }
+    # On SIGTERM the runner stops pulling and lets jobs in progress finish (at most ~60 s).
+    stop_grace_period: 75s
 
   # Image only, never started as a service: the runner launches one container per job from it.
   sandbox:

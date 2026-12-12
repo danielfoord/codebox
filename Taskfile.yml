@@ -8,7 +8,7 @@ tasks:
     silent: true
 
   dev:
-    desc: 'Run the whole stack in mprocs: Postgres, runner, server, queue worker, Vite. Sets up whatever is missing first.'
+    desc: 'Run the whole stack in mprocs: Postgres, NATS, runner, server, queue worker, Vite. Sets up whatever is missing first.'
     interactive: true
     preconditions:
       - sh: command -v cargo && command -v mprocs
@@ -28,17 +28,18 @@ tasks:
 
   migrate:
     desc: Run pending migrations
-    deps: [db:up]
+    deps: [infra:up]
     dir: app
     cmds:
       - laravel migrate
 
   test:
-    desc: Run Rust and frontend unit tests (app and runner)
-    deps: [db:up]
+    desc: Run unit tests (app, protocol, runner)
+    deps: [infra:up]
     cmds:
       - cd app && cargo test
       - cd app && npm test
+      - cd crates/protocol && cargo test --all-features
       - cd runner && cargo test
 
   # Keep in step with .github/workflows/ci.yml.
@@ -51,7 +52,7 @@ tasks:
       - task: ci:runner
 
   ci:app:
-    deps: [db:up]
+    deps: [infra:up]
     dir: app
     env:
       CI: 'true'
@@ -65,16 +66,19 @@ tasks:
       - npm test
       - npm run build
 
+  # Protocol crate + runner, including the sandbox and NATS integration tests.
   ci:runner:
-    deps: [sandbox:build]
-    dir: runner
+    deps: [sandbox:build, infra:up]
     env:
       CI: 'true'
     cmds:
-      - cargo fmt --check
-      - cargo clippy --all-targets -- -D warnings
-      - cargo test
-      - cargo test --test sandbox -- --ignored
+      - cd crates/protocol && cargo fmt --check
+      - cd crates/protocol && cargo clippy --all-targets --all-features -- -D warnings
+      - cd crates/protocol && cargo test --all-features
+      - cd runner && cargo fmt --check
+      - cd runner && cargo clippy --all-targets -- -D warnings
+      - cd runner && cargo test
+      - cd runner && cargo test --test sandbox --test worker -- --ignored
 
   sandbox:build:
     desc: Build the sandbox image (toolchain + pre-compiled crates) when sandbox/ changes
@@ -90,15 +94,17 @@ tasks:
     cmds:
       - cd app && cargo fmt
       - cd app && npm run check:fix
+      - cd crates/protocol && cargo fmt
       - cd runner && cargo fmt
 
-  db:up:
-    desc: Start local infrastructure (Postgres) in Docker
+  infra:up:
+    desc: Start local infrastructure (Postgres, NATS) in Docker
+    aliases: [db:up]
     preconditions:
       - sh: docker info >/dev/null 2>&1
         msg: Docker isn't running. Start Docker Desktop and try again.
     cmds:
-      - docker compose up -d --wait db
+      - docker compose up -d --wait db nats
 
   db:down:
     desc: Stop local infrastructure (data is kept)

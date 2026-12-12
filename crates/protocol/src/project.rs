@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAX_FILES: usize = 50;
 pub const MAX_TOTAL_BYTES: usize = 256 * 1024;
 
 /// Crates pre-compiled into the sandbox image: the `[dependencies]` of sandbox/Cargo.toml.
 pub static ALLOWED_CRATES: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-    let manifest: toml::Table = include_str!("../../sandbox/Cargo.toml")
+    let manifest: toml::Table = include_str!("../../../sandbox/Cargo.toml")
         .parse()
         .expect("sandbox/Cargo.toml is valid TOML");
     manifest["dependencies"]
@@ -19,13 +19,13 @@ pub static ALLOWED_CRATES: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
         .collect()
 });
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct File {
     pub path: String,
     pub content: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Build,
@@ -107,23 +107,9 @@ impl Project {
         Ok(Self { sources })
     }
 
-    /// The `src/` tree as a tar archive, with paths relative to `src/`.
-    pub fn source_tar(&self) -> Vec<u8> {
-        let mut archive = tar::Builder::new(Vec::new());
-        for file in &self.sources {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(file.content.len() as u64);
-            header.set_mode(0o644);
-            header.set_cksum();
-            let relative = file
-                .path
-                .strip_prefix("src/")
-                .expect("validated as a src/ path");
-            archive
-                .append_data(&mut header, relative, file.content.as_bytes())
-                .expect("writing to a Vec cannot fail");
-        }
-        archive.into_inner().expect("writing to a Vec cannot fail")
+    /// The project's `src/` files; `Cargo.toml` is dropped because the sandbox image owns the manifest.
+    pub fn sources(&self) -> &[File] {
+        &self.sources
     }
 }
 
@@ -186,14 +172,12 @@ mod tests {
     #[test]
     fn accepts_a_multi_file_project_and_drops_the_manifest() {
         let project = Project::validate(starter()).unwrap();
-        let tar = project.source_tar();
-        let mut archive = tar::Archive::new(tar.as_slice());
-        let paths: Vec<String> = archive
-            .entries()
-            .unwrap()
-            .map(|entry| entry.unwrap().path().unwrap().display().to_string())
+        let paths: Vec<&str> = project
+            .sources()
+            .iter()
+            .map(|file| file.path.as_str())
             .collect();
-        assert_eq!(paths, ["main.rs", "util.rs"]);
+        assert_eq!(paths, ["src/main.rs", "src/util.rs"]);
     }
 
     #[test]

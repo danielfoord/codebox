@@ -39,7 +39,20 @@ services:
       interval: 5s
       retries: 10
 
+  # Run queue and event log (docs/architecture.md, *Run pipeline*). Private network only: no published ports.
+  nats:
+    image: nats:2.15.3-alpine
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null 'http://127.0.0.1:8222/healthz?js-enabled-only=true'"]
+      interval: 5s
+      retries: 10
+
 volumes:
   caddy_data:
   caddy_config:
   pgdata:
+  natsdata:
