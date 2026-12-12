@@ -3,7 +3,7 @@ import { createInertiaApp, router } from '@inertiajs/svelte';
 
 void createInertiaApp({
     progress: {
-        color: '#CE422B',
+        color: '#f97316',
     },
 });
 

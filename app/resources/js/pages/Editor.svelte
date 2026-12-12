@@ -1,6 +1,10 @@
 <script lang="ts">
+    import { MediaQuery } from 'svelte/reactivity';
+
     import EditorTabs from '../components/EditorTabs.svelte';
     import FileTree from '../components/FileTree.svelte';
+    import Icon from '../components/Icon.svelte';
+    import Logo from '../components/Logo.svelte';
     import MonacoEditor from '../components/MonacoEditor.svelte';
     import OutputPanel from '../components/OutputPanel.svelte';
     import Splitter from '../components/Splitter.svelte';
@@ -19,7 +23,19 @@
     const workspace = $derived(new Workspace(project.id, project.files));
 
     let sidebarWidth = $state(240);
-    let panelHeight = $state(200);
+    let panelHeight = $state(260);
+    let cursor = $state({ line: 1, column: 1 });
+
+    // Below the md breakpoint the editor becomes the phone layout: Code and Output views, no explorer.
+    const phone = new MediaQuery('max-width: 767px');
+    let view = $state<'code' | 'output'>('code');
+    let moreMenu = $state<HTMLElement>();
+    let filesSheet = $state<HTMLElement>();
+
+    const edition = $derived(workspace.file('Cargo.toml')?.content.match(/^edition\s*=\s*"(\d+)"/m)?.[1]);
+    const saveLabel = $derived(
+        workspace.hasChanges ? 'Unsaved changes' : project.id ? `Snapshot ${project.id}` : 'New project',
+    );
 
     // Debounce draft writes; pagehide below flushes the last edits.
     $effect(() => {
@@ -33,6 +49,7 @@
 
     function start(mode: Mode) {
         const files = $state.snapshot(workspace.files);
+        view = 'output';
         void run.start(mode, files, (formatted) => workspace.applyEdits(formatted, files));
     }
 
@@ -48,11 +65,22 @@
     }
 
     function reset() {
+        moreMenu?.hidePopover();
         if (confirm('Discard all unsaved changes?')) workspace.discardDraft();
     }
 
-    const button =
-        'rounded px-3 py-1 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+    const tools: { mode: Mode; label: string; title?: string }[] = [
+        { mode: 'build', label: 'Build' },
+        { mode: 'test', label: 'Test' },
+        { mode: 'clippy', label: 'Clippy' },
+        { mode: 'format', label: 'Format', title: 'Format with rustfmt (Shift+Alt+F)' },
+    ];
+
+    const control =
+        'flex items-center gap-2 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+    const primary = `${control} bg-ember-deep px-3.5 font-semibold text-white hover:bg-orange-600`;
+    const stop = `${control} bg-red-700 px-3.5 font-semibold text-white hover:bg-red-600`;
+    const secondary = `${control} border border-zinc-700 bg-zinc-900 px-3 text-zinc-200 enabled:hover:bg-zinc-800`;
 </script>
 
 <svelte:head>
@@ -61,76 +89,151 @@
 
 <svelte:window onpagehide={() => workspace.persist()} {onkeydowncapture} />
 
-<div class="flex h-screen flex-col bg-zinc-950 text-zinc-200">
-    <header class="flex shrink-0 items-center gap-3 border-b border-zinc-800 px-4 py-2">
-        <span class="font-semibold tracking-tight">Codebox</span>
-        <div class="ml-4 flex gap-2">
+<div class="flex h-dvh flex-col bg-ink text-sm text-zinc-200">
+    <header class="flex h-[60px] shrink-0 items-center gap-3 border-b border-zinc-800 pr-3 pl-4 md:h-[52px] md:pr-4">
+        <a href="/" class="rounded-md" aria-label="Codebox home"><Logo size={phone.current ? 28 : 26} /></a>
+
+        <div class="flex items-center gap-2 max-md:ml-auto md:ml-4">
             {#if run.busy}
-                <button type="button" class="{button} bg-red-700 text-white hover:bg-red-600" onclick={() => run.stop()}>
-                    ■ Stop
+                <button type="button" class="{stop} h-11 md:h-[34px]" onclick={() => run.stop()}>
+                    <Icon name="stop" size={12} />Stop
                 </button>
             {:else}
-                <button
-                    type="button"
-                    class="{button} bg-orange-600 text-white hover:bg-orange-500"
-                    title="Run (Ctrl/⌘+Enter)"
-                    onclick={() => start('run')}
-                >
-                    ▶ Run
+                <button type="button" class="{primary} h-11 md:h-[34px]" title="Run (Ctrl/⌘+Enter)" onclick={() => start('run')}>
+                    <Icon name="run" size={12} />Run
                 </button>
             {/if}
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('build')}>
-                Build
-            </button>
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('test')}>
-                Test
-            </button>
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('clippy')}>
-                Clippy
-            </button>
+            {#each tools as tool (tool.mode)}
+                <button
+                    type="button"
+                    class="{secondary} h-[34px] max-md:hidden"
+                    disabled={run.busy}
+                    title={tool.title}
+                    onclick={() => start(tool.mode)}>{tool.label}</button
+                >
+            {/each}
             <button
                 type="button"
-                class="{button} bg-zinc-800 hover:bg-zinc-700"
-                disabled={run.busy}
-                title="Format with rustfmt (Shift+Alt+F)"
-                onclick={() => start('format')}
+                class="{secondary} size-11 justify-center px-0 md:hidden"
+                aria-label="More actions"
+                popovertarget="more-menu"><Icon name="more" size={18} /></button
             >
-                Format
-            </button>
         </div>
-        <div class="ml-auto flex gap-2">
+
+        <div class="ml-auto flex items-center gap-2 max-md:hidden">
+            <span class="mr-1.5 text-[13px] text-zinc-400">{saveLabel}</span>
             {#if workspace.hasChanges}
-                <button type="button" class="{button} text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200" onclick={reset}>
+                <button type="button" class="{control} h-[34px] px-3 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50" onclick={reset}>
                     Reset
                 </button>
             {/if}
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled title="Coming soon">Share</button>
-            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled title="Coming soon">Fork</button>
+            <button type="button" class="{control} h-[34px] border border-zinc-700 px-3 text-zinc-200" disabled title="Coming soon">
+                <Icon name="fork" size={14} />Fork
+            </button>
+            <button type="button" class="{control} h-[34px] bg-zinc-50 px-3.5 font-semibold text-ink" disabled title="Coming soon">
+                <Icon name="share" size={14} />Share
+            </button>
         </div>
     </header>
 
     <div class="flex min-h-0 flex-1">
-        <aside class="shrink-0 bg-zinc-950" style:width="{sidebarWidth}px">
+        <aside class="shrink-0 max-md:hidden" style:width="{sidebarWidth}px">
             <FileTree {workspace} />
         </aside>
-        <Splitter orientation="vertical" bind:size={sidebarWidth} min={160} max={480} label="Resize explorer" />
+        <div class="flex max-md:hidden">
+            <Splitter orientation="vertical" bind:size={sidebarWidth} min={160} max={480} label="Resize explorer" />
+        </div>
 
         <main class="flex min-w-0 flex-1 flex-col">
-            <EditorTabs {workspace} />
-            <div class="min-h-0 flex-1">
-                <MonacoEditor {workspace} />
+            <div class={['min-h-0 flex-1 flex-col', phone.current && view === 'output' ? 'hidden' : 'flex']}>
+                <EditorTabs {workspace} everyFile={phone.current} />
+                <div class="min-h-0 flex-1">
+                    <MonacoEditor {workspace} bind:cursor />
+                </div>
+                <div class="flex shrink-0 gap-2 overflow-x-auto border-t border-zinc-800 px-3 py-2.5 md:hidden">
+                    {#each tools as tool (tool.mode)}
+                        <button type="button" class="{secondary} h-11 shrink-0 px-3.5" disabled={run.busy} onclick={() => start(tool.mode)}
+                            >{tool.label}</button
+                        >
+                    {/each}
+                </div>
             </div>
-            <Splitter
-                orientation="horizontal"
-                bind:size={panelHeight}
-                min={80}
-                max={600}
-                invert
-                label="Resize output panel"
-            />
-            <section class="shrink-0" style:height="{panelHeight}px" aria-label="Output">
+            <div class="flex max-md:hidden">
+                <Splitter
+                    orientation="horizontal"
+                    bind:size={panelHeight}
+                    min={80}
+                    max={600}
+                    invert
+                    label="Resize output panel"
+                />
+            </div>
+            <section
+                class={['shrink-0', phone.current && (view === 'output' ? 'min-h-0 flex-1' : 'hidden')]}
+                style:height={phone.current ? null : `${panelHeight}px`}
+                aria-label="Output"
+            >
                 <OutputPanel run={run.state} onclear={() => run.clear()} />
             </section>
         </main>
+    </div>
+
+    <footer class="flex h-7 shrink-0 items-center gap-5 border-t border-zinc-800 bg-panel px-4 text-xs text-zinc-400 max-md:hidden">
+        <span>Rust stable{#if edition}{` · edition ${edition}`}{/if}</span>
+        <span class="ml-auto">Sandboxed · no network</span>
+        <span class="tabular-nums">Ln {cursor.line}, Col {cursor.column}</span>
+    </footer>
+
+    <nav aria-label="View" class="grid h-16 shrink-0 grid-cols-2 border-t border-zinc-800 bg-panel md:hidden">
+        {#each [{ id: 'code', label: 'Code', icon: 'code' }, { id: 'output', label: 'Output', icon: 'terminal' }] as const as tab (tab.id)}
+            <button
+                type="button"
+                class={['flex flex-col items-center justify-center gap-1 text-xs font-semibold', view === tab.id ? 'text-orange-300' : 'text-zinc-400']}
+                aria-pressed={view === tab.id}
+                onclick={() => (view = tab.id)}
+            >
+                <Icon name={tab.icon} size={20} />{tab.label}
+            </button>
+        {/each}
+    </nav>
+</div>
+
+<div
+    id="more-menu"
+    popover
+    bind:this={moreMenu}
+    class="fixed inset-auto top-[64px] right-3 m-0 w-56 rounded-xl border border-zinc-700 bg-zinc-900 p-1.5 text-sm text-zinc-200 shadow-2xl shadow-black/60"
+>
+    <button
+        type="button"
+        class="flex h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-zinc-800"
+        onclick={() => {
+            moreMenu?.hidePopover();
+            filesSheet?.showPopover();
+        }}><Icon name="files" />Files</button
+    >
+    {#if workspace.hasChanges}
+        <button type="button" class="flex h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-zinc-800" onclick={reset}
+            ><Icon name="close" />Discard changes</button
+        >
+    {/if}
+    <button type="button" class="flex h-11 w-full items-center gap-3 rounded-lg px-3 opacity-40" disabled
+        ><Icon name="share" />Share · coming soon</button
+    >
+</div>
+
+<div
+    id="files-sheet"
+    popover
+    bind:this={filesSheet}
+    aria-label="Project files"
+    class="fixed inset-x-0 top-auto bottom-0 m-0 h-[70dvh] w-full max-w-none rounded-t-2xl border-t border-zinc-700 bg-ink text-sm text-zinc-200"
+>
+    <div class="flex h-full flex-col">
+        <div class="flex items-center justify-between border-b border-zinc-800 px-4 py-2">
+            <span class="text-[13px] text-zinc-400">{saveLabel}</span>
+            <button type="button" class="h-11 rounded-lg px-3 font-semibold text-orange-300" onclick={() => filesSheet?.hidePopover()}>Done</button>
+        </div>
+        <div class="min-h-0 flex-1"><FileTree {workspace} /></div>
     </div>
 </div>

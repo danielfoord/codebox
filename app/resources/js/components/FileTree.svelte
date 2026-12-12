@@ -1,10 +1,14 @@
 <script lang="ts">
+    import Icon from './Icon.svelte';
     import { buildTree, type TreeNode } from '../lib/tree';
-    import { REQUIRED_FILES, type Workspace } from '../lib/workspace.svelte';
+    import { MAX_FILES, MAX_TOTAL_BYTES, REQUIRED_FILES, type Workspace } from '../lib/workspace.svelte';
 
     let { workspace }: { workspace: Workspace } = $props();
 
     const tree = $derived(buildTree(workspace.paths));
+    const size = $derived(`${(workspace.bytes / 1024).toFixed(1)} KiB of ${MAX_TOTAL_BYTES / 1024} KiB`);
+
+    const extension = (path: string) => path.split('.').pop() ?? '';
 
     // `from` is null while naming a new file.
     let editing = $state<{ from: string | null; value: string } | null>(null);
@@ -43,22 +47,22 @@
     };
 </script>
 
-<div class="flex h-full flex-col text-sm">
-    <div class="flex items-center justify-between px-3 py-2 text-xs font-medium tracking-wide text-zinc-500 uppercase">
-        <span>Explorer</span>
+<div class="flex h-full flex-col px-2 pt-3 text-sm">
+    <div class="flex items-center justify-between px-2 pb-2">
+        <span class="text-[11px] font-semibold tracking-[0.08em] text-zinc-400">EXPLORER</span>
         <button
             type="button"
-            class="rounded px-1.5 text-base leading-none hover:bg-zinc-800 hover:text-zinc-200"
+            class="grid size-7 place-items-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
             title="New file"
             aria-label="New file"
-            onclick={startCreate}>+</button
+            onclick={startCreate}><Icon name="plus" size={14} /></button
         >
     </div>
 
     {#if editing}
-        <form class="px-2 pb-2" onsubmit={commit}>
+        <form class="px-1 pb-2" onsubmit={commit}>
             <input
-                class="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100 outline-none focus:border-orange-500"
+                class="h-9 w-full rounded-lg border border-ember bg-ink px-2.5 font-mono text-[13px] text-zinc-50 outline-3 outline-ember/25"
                 aria-label={editing.from ? `Rename ${editing.from}` : 'New file path'}
                 bind:value={editing.value}
                 onkeydown={(event) => event.key === 'Escape' && cancel()}
@@ -67,53 +71,69 @@
         </form>
     {/if}
     {#if error}
-        <p class="px-3 pb-2 text-xs text-red-400" role="alert">{error}</p>
+        <p class="px-2 pb-2 text-[13px] text-red-300" role="alert">{error}</p>
     {/if}
 
     <ul class="min-h-0 flex-1 overflow-y-auto pb-2" role="tree" aria-label="Project files">
         {@render nodes(tree, 0)}
     </ul>
+
+    <p class="border-t border-zinc-800 px-2 py-3 text-xs text-zinc-400">
+        {workspace.paths.length} of {MAX_FILES} files · {size}
+    </p>
 </div>
 
 {#snippet nodes(list: TreeNode[], depth: number)}
     {#each list as node (node.path)}
         {#if node.children}
             <li role="treeitem" aria-expanded="true" aria-selected="false">
-                <div class="py-0.5 text-zinc-400" style:padding-left="{depth * 12 + 12}px">▾ {node.name}</div>
+                <div class="flex items-center gap-1.5 py-1 text-zinc-300" style:padding-left="{depth * 12 + 6}px">
+                    <span class="text-zinc-400"><Icon name="chevron" size={12} /></span>{node.name}
+                </div>
                 <ul role="group">{@render nodes(node.children, depth + 1)}</ul>
             </li>
         {:else}
+            {@const active = workspace.active === node.path}
             <li
                 role="treeitem"
-                aria-selected={workspace.active === node.path}
+                aria-selected={active}
                 class={[
-                    'group flex items-center pr-2',
-                    workspace.active === node.path ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-300 hover:bg-zinc-900',
+                    'group flex items-center rounded-md pr-1',
+                    active ? 'bg-zinc-800 text-zinc-50' : 'text-zinc-300 hover:bg-zinc-900',
                 ]}
             >
                 <button
                     type="button"
-                    class="flex-1 truncate py-0.5 text-left"
-                    style:padding-left="{depth * 12 + 24}px"
+                    class="flex min-w-0 flex-1 items-center gap-2 py-1 text-left"
+                    style:padding-left="{depth * 12 + 8}px"
                     title={node.path}
                     onclick={() => workspace.open(node.path)}
                     ondblclick={() => !REQUIRED_FILES.includes(node.path) && startRename(node.path)}
                 >
-                    {node.name}{#if workspace.isDirty(node.path)}<span class="ml-1 text-orange-400">●</span>{/if}
+                    <span
+                        class={[
+                            'w-6 shrink-0 font-mono text-[10px] font-medium',
+                            extension(node.path) === 'rs' ? 'text-orange-400' : 'text-zinc-400',
+                        ]}>{extension(node.path)}</span
+                    >
+                    <span class="truncate">{node.name}</span>
+                    {#if workspace.isDirty(node.path)}
+                        <span class="size-[7px] shrink-0 rounded-full bg-ember" aria-hidden="true"></span><span class="sr-only">(unsaved)</span>
+                    {/if}
                 </button>
                 {#if !REQUIRED_FILES.includes(node.path)}
-                    <span class="hidden gap-1 text-zinc-500 group-hover:flex">
+                    <span class="hidden text-zinc-400 group-hover:flex group-focus-within:flex">
                         <button
                             type="button"
-                            class="hover:text-zinc-200"
+                            class="grid size-6 place-items-center rounded hover:bg-zinc-700 hover:text-zinc-100"
                             aria-label="Rename {node.path}"
-                            onclick={() => startRename(node.path)}>✎</button
+                            onclick={() => startRename(node.path)}><Icon name="rename" size={12} /></button
                         >
                         <button
                             type="button"
-                            class="hover:text-red-400"
+                            class="grid size-6 place-items-center rounded hover:bg-zinc-700 hover:text-red-300"
                             aria-label="Delete {node.path}"
-                            onclick={() => remove(node.path)}>×</button
+                            onclick={() => remove(node.path)}><Icon name="trash" size={12} /></button
                         >
                     </span>
                 {/if}

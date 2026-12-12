@@ -10,6 +10,8 @@ interface Draft {
 }
 
 export const MAX_FILES = 50;
+/** Mirrors codebox-protocol's project limit, which the server enforces. */
+export const MAX_TOTAL_BYTES = 256 * 1024;
 export const REQUIRED_FILES = ['src/main.rs', 'Cargo.toml'];
 const MODULE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -63,6 +65,12 @@ export class Workspace {
 
     get paths(): string[] {
         return this.files.map((file) => file.path);
+    }
+
+    /** The project's size as the server counts it: UTF-8 bytes of every file's content. */
+    get bytes(): number {
+        const encoder = new TextEncoder();
+        return this.files.reduce((total, file) => total + encoder.encode(file.content).length, 0);
     }
 
     get hasChanges(): boolean {

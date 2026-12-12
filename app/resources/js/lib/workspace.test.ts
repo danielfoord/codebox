@@ -141,4 +141,9 @@ describe('Workspace', () => {
         expect(workspace.file(first.path)?.content).toBe('formatted first\n');
         expect(workspace.file(second.path)?.content).toContain('edited while formatting');
     });
+
+    it('counts the project size in UTF-8 bytes', () => {
+        const workspace = new Workspace(null, [{ path: 'src/main.rs', content: 'fn main() {} // é' }], memoryStorage());
+        expect(workspace.bytes).toBe(18);
+    });
 });
