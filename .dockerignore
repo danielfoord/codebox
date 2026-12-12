@@ -6,3 +6,4 @@ app/target
 app/public/build
 runner/target
 sandbox/target
+crates/protocol/target

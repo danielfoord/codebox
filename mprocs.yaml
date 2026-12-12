@@ -1,8 +1,11 @@
-# The whole local stack, started by `task dev` (which starts and migrates Postgres first, and stops it when mprocs exits).
+# The whole local stack, started by `task dev` (which starts Postgres and NATS and migrates first, and stops the containers when mprocs exits).
 procs:
   db:
     # Log viewer only: `task dev` owns the container. The docker CLI ignores mprocs' stop signal and would hang quit.
     shell: docker compose logs -f db
+    stop: SIGKILL
+  nats:
+    shell: docker compose logs -f nats
     stop: SIGKILL
   server:
     shell: npm run dev:server

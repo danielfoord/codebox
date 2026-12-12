@@ -1,11 +1,11 @@
-use std::sync::Arc;
-
+use codebox_runner::ensure_isolated_runtime;
 use codebox_runner::sandbox::Sandbox;
-use codebox_runner::{AppState, ensure_isolated_runtime, router};
-use tokio::net::TcpListener;
+use codebox_runner::worker::Worker;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::Semaphore;
 use tracing_subscriber::EnvFilter;
+
+/// Written once the runner is connected and consuming; the container healthcheck looks for it.
+const READY_FILE: &str = "/tmp/runner-ready";
 
 #[tokio::main]
 async fn main() {
@@ -15,12 +15,11 @@ async fn main() {
         )
         .init();
 
-    let addr = env("RUNNER_ADDR", Some("0.0.0.0:8070"));
     let sandbox = Sandbox {
-        image: env("SANDBOX_IMAGE", Some("codebox-sandbox:dev")),
-        runtime: env("RUNNER_RUNTIME", Some("runsc")),
+        image: env("SANDBOX_IMAGE", "codebox-sandbox:dev"),
+        runtime: env("RUNNER_RUNTIME", "runsc"),
     };
-    let allow_insecure = env("RUNNER_ALLOW_INSECURE_RUNTIME", Some("false")) == "true";
+    let allow_insecure = env("RUNNER_ALLOW_INSECURE_RUNTIME", "false") == "true";
     if let Err(refusal) = ensure_isolated_runtime(&sandbox.runtime, allow_insecure) {
         tracing::error!("{refusal}");
         std::process::exit(1);
@@ -31,29 +30,36 @@ async fn main() {
             "user code is NOT isolated from the host kernel; local development only"
         );
     }
-    let concurrency: usize = env("RUNNER_CONCURRENCY", Some("2"))
+    let concurrency: u32 = env("RUNNER_CONCURRENCY", "2")
         .parse()
         .expect("RUNNER_CONCURRENCY is a number");
-    let state = AppState {
-        token: env("RUNNER_TOKEN", None).into(),
-        sandbox: sandbox.clone(),
-        slots: Arc::new(Semaphore::new(concurrency)),
-    };
+    let nats_url = env("NATS_URL", "nats://127.0.0.1:4222");
 
-    let listener = TcpListener::bind(&addr).await.expect("bind RUNNER_ADDR");
-    tracing::info!(%addr, image = sandbox.image, runtime = sandbox.runtime, concurrency, "runner listening");
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown())
-        .await
-        .expect("serve");
+    let worker = match Worker::connect(&nats_url, sandbox.clone(), concurrency).await {
+        Ok(worker) => worker,
+        Err(error) => {
+            tracing::error!(%error, nats_url, "connecting to NATS failed");
+            std::process::exit(1);
+        }
+    };
+    let _ = std::fs::write(READY_FILE, "");
+    tracing::info!(
+        nats_url,
+        image = sandbox.image,
+        runtime = sandbox.runtime,
+        concurrency,
+        "runner ready"
+    );
+
+    worker.run(shutdown()).await;
+    tracing::info!("stopped");
 }
 
-fn env(name: &str, default: Option<&str>) -> String {
+fn env(name: &str, default: &str) -> String {
     std::env::var(name)
         .ok()
         .filter(|value| !value.is_empty())
-        .or(default.map(str::to_owned))
-        .unwrap_or_else(|| panic!("{name} must be set"))
+        .unwrap_or_else(|| default.to_owned())
 }
 
 async fn shutdown() {

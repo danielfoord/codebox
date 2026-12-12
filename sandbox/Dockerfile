@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Toolchain plus pre-compiled allowlisted crates. Jobs run as the unprivileged `sandbox` user,
-# with no network, and build offline against the warm target/ directory.
+# with no network, and build offline against the warm target/ directory. See stage.sh.
 FROM rust:1.100.1-slim-trixie
 
 ENV CARGO_INCREMENTAL=0 \
@@ -19,5 +19,7 @@ RUN cargo fetch --locked \
     && cargo build --locked --offline \
     && cargo test --locked --offline --no-run
 
-COPY --chmod=755 run.sh /usr/local/bin/sandbox-run
-ENTRYPOINT ["/usr/local/bin/sandbox-run"]
+COPY --chmod=755 stage.sh /usr/local/bin/sandbox-stage
+# Idle until the runner execs the stages. The timeout is a backstop: the container (started with --rm)
+# goes away on its own even if the runner dies mid-job.
+CMD ["sleep", "120"]
