@@ -1,0 +1,36 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.18.0/.schema/devbox.schema.json",
+  "packages": [
+    "rustup@latest",
+    "nodejs@24",
+    "postgresql@17",
+    "cargo-nextest@latest",
+    "bacon@latest",
+    "mprocs@latest"
+  ],
+  "env": {
+    "PGPORT": "5432",
+    "DATABASE_URL": "postgres://postgres@127.0.0.1:5432/codebox",
+    "RUNNER_RUNTIME": "runc"
+  },
+  "shell": {
+    "init_hook": [
+      "export PATH=\"$HOME/.laravel/bin:$PATH\"",
+      "rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install",
+      "command -v laravel >/dev/null || echo 'Laravel CLI missing: run `devbox run setup`'"
+    ],
+    "scripts": {
+      "setup": [
+        "command -v laravel >/dev/null || curl -fsSL https://laravel.com/install.sh | LARAVEL_CLI_NO_MODIFY_PATH=1 sh",
+        "scripts/db-init.sh"
+      ],
+      "dev": [
+        "mprocs"
+      ],
+      "test": [
+        "cargo nextest run --workspace",
+        "npm --prefix app run check"
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+node_modules
+target
+public/build
+public/hot
+storage/logs/*
+storage/framework/sessions/*
+bootstrap/ssr
+.agents

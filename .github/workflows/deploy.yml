@@ -1,0 +1,86 @@
+name: Deploy
+
+# Continuous deployment: every green CI run on main ships to production.
+on:
+    workflow_run:
+        workflows: [CI]
+        types: [completed]
+        branches: [main]
+
+permissions:
+    contents: read
+    packages: write
+
+concurrency:
+    group: deploy-production
+    cancel-in-progress: false
+
+jobs:
+    image:
+        name: Build image
+        if: github.event.workflow_run.conclusion == 'success'
+        runs-on: ubuntu-24.04-arm
+        outputs:
+            tag: ${{ steps.meta.outputs.tag }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ github.event.workflow_run.head_sha }}
+
+            - id: meta
+              run: |
+                  echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/web" >> "$GITHUB_OUTPUT"
+                  echo "tag=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+
+            - uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - uses: docker/setup-buildx-action@v3
+
+            - uses: docker/build-push-action@v6
+              with:
+                  context: app
+                  platforms: linux/arm64
+                  push: true
+                  tags: |
+                      ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+                      ${{ steps.meta.outputs.image }}:latest
+                  cache-from: type=gha
+                  cache-to: type=gha,mode=max
+
+    deploy:
+        name: Deploy to VM
+        needs: image
+        # Flip the DEPLOY_ENABLED repository variable to 'true' once the VM is provisioned.
+        if: vars.DEPLOY_ENABLED == 'true'
+        runs-on: ubuntu-latest
+        environment:
+            name: production
+            url: https://${{ vars.DOMAIN }}
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ github.event.workflow_run.head_sha }}
+                  sparse-checkout: deploy
+
+            - name: Configure SSH
+              env:
+                  SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+                  KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+              run: |
+                  install -m 700 -d ~/.ssh
+                  printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+                  printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+            - name: Ship compose files and deploy
+              env:
+                  TARGET: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
+              run: |
+                  scp deploy/docker-compose.yml deploy/Caddyfile deploy/deploy.sh "$TARGET:/opt/codebox/"
+                  ssh "$TARGET" /opt/codebox/deploy.sh "${{ needs.image.outputs.tag }}"
+
+            - name: Smoke test
+              run: curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "https://${{ vars.DOMAIN }}/up"

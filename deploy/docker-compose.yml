@@ -1,0 +1,44 @@
+# Production stack. Lives at /opt/codebox on the VM; deploy.sh sets IMAGE_TAG.
+name: codebox
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web: { condition: service_healthy }
+
+  web:
+    image: ghcr.io/${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY in .env}/web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env.web
+    environment:
+      DATABASE_URL: postgres://codebox:${POSTGRES_PASSWORD}@db:5432/codebox
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: codebox
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: codebox
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codebox"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pgdata:

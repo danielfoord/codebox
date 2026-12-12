@@ -1,0 +1,13 @@
+# Local dev orchestration: `devbox run dev`
+procs:
+  db:
+    shell: postgres -D "$PGDATA" -k "$PGHOST" -h 127.0.0.1 -p "$PGPORT"
+  app:
+    shell: laravel dev
+    cwd: app
+  runner:
+    shell: bacon run -- -p runner
+    autostart: false
+  sandbox-build:
+    shell: docker build -t codebox-sandbox sandbox/
+    autostart: false
