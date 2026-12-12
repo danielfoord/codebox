@@ -1,0 +1,117 @@
+# Common tasks. Run inside `devbox shell` (it provides every tool used here). `task --list` shows them all.
+version: '3'
+
+tasks:
+  default:
+    cmds:
+      - task --list
+    silent: true
+
+  dev:
+    desc: 'Run the whole stack in mprocs: Postgres, server, queue worker, Vite. Sets up whatever is missing first.'
+    interactive: true
+    preconditions:
+      - sh: command -v cargo && command -v mprocs
+        msg: 'Run this inside `devbox shell`.'
+      - sh: docker info >/dev/null 2>&1
+        msg: Docker isn't running. Start Docker Desktop and try again.
+    cmds:
+      - task: laravel-cli
+      - task: env
+      - task: deps
+      # Postgres is up and migrated before any pane starts, so the server and queue never see a missing schema.
+      - task: migrate
+      - defer: docker compose stop
+      - mprocs
+
+  migrate:
+    desc: Run pending migrations
+    deps: [db:up]
+    dir: app
+    cmds:
+      - laravel migrate
+
+  test:
+    desc: Run Rust and frontend unit tests
+    deps: [db:up]
+    dir: app
+    cmds:
+      - cargo test
+      - npm test
+
+  # Keep in step with .github/workflows/ci.yml.
+  ci:
+    desc: Run exactly what CI runs (CI=true). Do this before pushing.
+    deps: [db:up]
+    dir: app
+    env:
+      CI: 'true'
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets -- -D warnings
+      - cargo test
+      - npm ci --no-audit --no-fund
+      - npm run types:check
+      - npm run check
+      - npm test
+      - npm run build
+
+  fix:
+    desc: Auto-format Rust and frontend code
+    dir: app
+    cmds:
+      - cargo fmt
+      - npm run check:fix
+
+  db:up:
+    desc: Start local infrastructure (Postgres) in Docker
+    preconditions:
+      - sh: docker info >/dev/null 2>&1
+        msg: Docker isn't running. Start Docker Desktop and try again.
+    cmds:
+      - docker compose up -d --wait db
+
+  db:down:
+    desc: Stop local infrastructure (data is kept)
+    cmds:
+      - docker compose stop
+
+  db:reset:
+    desc: Delete the local database volume, recreate it and migrate
+    prompt: This deletes all local data. Continue?
+    cmds:
+      - docker compose down -v
+      - task: migrate
+
+  db:psql:
+    desc: Open psql on the local database
+    interactive: true
+    cmds:
+      - docker compose exec db psql -U postgres codebox
+
+  laravel-cli:
+    internal: true
+    status:
+      - command -v laravel
+    cmds:
+      - curl -fsSL https://laravel.com/install.sh | LARAVEL_CLI_NO_MODIFY_PATH=1 sh
+
+  env:
+    internal: true
+    dir: app
+    status:
+      - test -f .env
+    cmds:
+      - cp .env.example .env
+      - laravel key:generate
+
+  deps:
+    internal: true
+    dir: app
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
+    cmds:
+      - npm ci --no-audit --no-fund

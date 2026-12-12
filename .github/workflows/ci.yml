@@ -1,5 +1,7 @@
 name: CI
 
+# Mirrored locally by `task ci`: keep the steps in step.
+
 on:
     push:
         branches: [main]

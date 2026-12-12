@@ -1,0 +1,25 @@
+# Local development infrastructure. The app itself runs natively via `task dev` for hot reload.
+# Production uses deploy/docker-compose.yml.
+name: codebox-dev
+
+services:
+  db:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: codebox
+      # Local only: the port is bound to 127.0.0.1, so trust auth keeps DATABASE_URL password-free.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      # 18+ images keep PGDATA in a versioned subdirectory of this volume.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U postgres -d codebox]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

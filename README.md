@@ -14,17 +14,26 @@ Work is tracked as epics + sub-issues on the [project board](https://github.com/
 
 ## Local development
 
-Prereqs: [devbox](https://www.jetify.com/devbox), Docker (OrbStack/Docker Desktop) for the sandbox.
+Prerequisites: [devbox](https://www.jetify.com/devbox) (provides Rust, Node, go-task, mprocs) and Docker (Docker Desktop or OrbStack) for local infrastructure (`compose.yaml`: Postgres 19, later the sandbox runner).
 
 ```sh
-devbox run setup                 # Laravel CLI + local Postgres cluster/database
 devbox shell
-cd app && npm ci && laravel migrate && cd ..
-devbox run dev                   # mprocs: db, app (server + queue + vite)
-devbox run test
+task dev          # the whole stack in mprocs: Postgres, server, queue worker, Vite → http://127.0.0.1:8000
 ```
 
-App: http://127.0.0.1:8000
+The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps). Every run starts Postgres and applies pending migrations before the panes start. Quit mprocs with `q` to stop everything, Postgres included.
+
+Other tasks (`task --list` shows all):
+
+| Task | What it does |
+|---|---|
+| `task ci` | Exactly what CI runs, with `CI=true`. Run before pushing. |
+| `task test` | Rust and frontend unit tests |
+| `task fix` | Auto-format Rust and frontend code |
+| `task migrate` | Run pending migrations |
+| `task db:up` / `task db:down` | Start / stop local infra containers (data is kept in a volume) |
+| `task db:reset` | Delete the database volume, recreate and migrate |
+| `task db:psql` | psql into the local database |
 
 ## Release
 

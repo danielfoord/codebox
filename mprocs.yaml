@@ -1,9 +1,17 @@
-# Local dev orchestration: `devbox run dev`
+# The whole local stack, started by `task dev` (which starts and migrates Postgres first, and stops it when mprocs exits).
 procs:
   db:
-    shell: postgres -D "$PGDATA" -k "$PGHOST" -h 127.0.0.1 -p "$PGPORT"
-  app:
-    shell: laravel dev
+    # Log viewer only: `task dev` owns the container. The docker CLI ignores mprocs' stop signal and would hang quit.
+    shell: docker compose logs -f db
+    stop: SIGKILL
+  server:
+    shell: npm run dev:server
+    cwd: app
+  queue:
+    shell: npm run dev:queue
+    cwd: app
+  vite:
+    shell: npm run dev:vite
     cwd: app
   runner:
     shell: bacon run -- -p runner
