@@ -1,5 +1,7 @@
-# Started by `task dev`, which brings Postgres up and migrates first.
+# Started by `task dev`, which brings up local infra (Docker) and migrates first.
 procs:
+  db-logs:
+    shell: docker compose logs -f db
   app:
     shell: laravel dev
     cwd: app

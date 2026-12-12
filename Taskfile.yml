@@ -1,9 +1,6 @@
 # Common tasks. Run inside `devbox shell` (it provides every tool used here). `task --list` shows them all.
 version: '3'
 
-vars:
-  PG: pg_ctl -D "$PGDATA" -o "-k $PGHOST -h 127.0.0.1 -p $PGPORT" -l "$PGDATA/../postgres.log"
-
 tasks:
   default:
     cmds:
@@ -11,9 +8,9 @@ tasks:
     silent: true
 
   setup:
-    desc: 'One-time onboarding: Laravel CLI, app/.env with a key, database, npm deps, migrations'
+    desc: 'One-time onboarding: Laravel CLI, app/.env with a key, npm deps, Postgres (Docker), migrations'
     preconditions:
-      - sh: command -v cargo && command -v pg_ctl
+      - sh: command -v cargo && command -v task
         msg: 'Run this inside `devbox shell`.'
     cmds:
       - task: laravel-cli
@@ -69,44 +66,30 @@ tasks:
       - npm run check:fix
 
   db:up:
-    desc: Start Postgres in the background (initialises the cluster and database on first run)
+    desc: Start local infrastructure (Postgres) in Docker
+    preconditions:
+      - sh: docker info >/dev/null 2>&1
+        msg: Docker isn't running. Start Docker Desktop and try again.
     cmds:
-      - task: db:init
-      - '{{.PG}} -w start >/dev/null && echo "postgres started on 127.0.0.1:$PGPORT"'
-      - task: db:create
-    status:
-      - pg_isready -h 127.0.0.1 -p "$PGPORT" -q
+      - docker compose up -d --wait db
 
   db:down:
-    desc: Stop Postgres
+    desc: Stop local infrastructure (data is kept)
     cmds:
-      - pg_ctl -D "$PGDATA" -w stop
-    preconditions:
-      - sh: pg_isready -h 127.0.0.1 -p "$PGPORT" -q
-        msg: Postgres isn't running.
+      - docker compose stop
 
   db:reset:
-    desc: Drop and recreate the local database, then migrate
+    desc: Delete the local database volume, recreate it and migrate
     prompt: This deletes all local data. Continue?
-    deps: [db:up]
     cmds:
-      - dropdb -h 127.0.0.1 -p "$PGPORT" -U postgres --if-exists codebox
-      - task: db:create
+      - docker compose down -v
       - task: migrate
 
-  db:init:
-    internal: true
-    status:
-      - test -f "$PGDATA/PG_VERSION"
+  db:psql:
+    desc: Open psql on the local database
+    interactive: true
     cmds:
-      - initdb -D "$PGDATA" -U postgres --auth=trust >/dev/null
-
-  db:create:
-    internal: true
-    status:
-      - psql -h 127.0.0.1 -p "$PGPORT" -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='codebox'" | grep -q 1
-    cmds:
-      - createdb -h 127.0.0.1 -p "$PGPORT" -U postgres codebox
+      - docker compose exec db psql -U postgres codebox
 
   laravel-cli:
     internal: true
