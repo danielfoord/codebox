@@ -158,7 +158,8 @@
                     {/each}
                 </div>
             </div>
-            <div class="flex max-md:hidden">
+            <!-- flex-col so the bar spans the full width; a row wrapper would collapse it to nothing. -->
+            <div class="flex flex-col max-md:hidden">
                 <Splitter
                     orientation="horizontal"
                     bind:size={panelHeight}
