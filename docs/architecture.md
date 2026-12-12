@@ -1,6 +1,6 @@
 # Codebox architecture
 
-A non-profit, browser-based Rust sandbox: multi-file projects in a VSCode-like editor, anonymous share links, and self-hosted sandboxed execution.
+A non-profit, browser-based Rust sandbox: multi-file projects in a VSCode-like editor, anonymous share links, and self-hosted sandboxed execution with live output.
 
 Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issues, on the [Codebox project board](https://github.com/users/danielfoord/projects/8). This document records the design and the reasons behind it; the issues record the work.
 
@@ -8,7 +8,7 @@ Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issue
 |---|---|
 | 0. Walking skeleton | #8 |
 | 1. Editor UI | #22 |
-| 2. Sandbox execution | #29 |
+| 2. Sandbox execution, queued and streamed | #29 |
 | 3. Persistence and sharing | #38 |
 | 4. Hardening | #43 |
 | 5. Later | #50 |
@@ -17,59 +17,207 @@ Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issue
 ## Decisions
 
 - **Backend: [Laravel for Rust](https://laravel.com/rust)** (`laravel-rust` 0.x, beta). Breaking changes are possible before 1.0, so the version is pinned and upgrades are deliberate. Framework docs ship with the crate: `~/.cargo/registry/src/*/laravel-rust-<version>/docs/`.
-- **Frontend: Inertia + Svelte 5.** The server owns routing, handlers, validation and props, and Svelte only renders pages and components. There's no separate JSON API and no client router. The Rust starter ships React, so it was swapped by hand.
-- **Execution: self-hosted sandbox** (runner service + docker + gVisor) rather than proxying play.rust-lang.org. This gives full control over crates and limits.
+- **Frontend: Inertia + Svelte 5.** The server owns routing, handlers, validation and props, and Svelte only renders pages and components. There's no separate JSON API and no client router; the run endpoints below are the one exception, because live output doesn't fit a page visit. The Rust starter ships React, so it was swapped by hand.
+- **Execution: self-hosted sandbox** (runner + docker + gVisor) rather than proxying play.rust-lang.org. This gives full control over crates and limits.
+- **Run pipeline: NATS JetStream + SSE.** Web never calls the runner directly. It publishes a job to a work queue and streams the run's events back to the browser over server-sent events. See [Run pipeline](#run-pipeline).
 - **Persistence: anonymous immutable snapshots** with short share IDs, plus fork. No accounts.
 - **Hosting: Oracle Cloud Always Free Ampere A1 VM** (4 OCPU / 24 GB, arm64), because sandboxed compilation needs a VM and free PaaS tiers can't run it. Fallback: Hetzner CAX11 (~€4/mo) with the same compose stack.
 
 ## System
 
-```
-browser (Inertia + Svelte + Monaco)
-   │ HTTPS
-Caddy (TLS, reverse proxy)
-   ├── web: Laravel for Rust binary ── Postgres
-   │        │ internal HTTP (private docker network, shared secret)
-   └── runner: Axum service ── docker (runtime=runsc / gVisor) ── sandbox image
+```mermaid
+flowchart LR
+    browser["Browser<br/>Inertia + Svelte + Monaco"]
+
+    subgraph vm["VM (docker compose)"]
+        caddy["Caddy<br/>TLS, reverse proxy"]
+        web["web<br/>Laravel for Rust"]
+        pg[("Postgres<br/>projects, files")]
+        nats[["NATS JetStream<br/>RUN_JOBS, RUN_EVENTS"]]
+        runner["runner ×N<br/>no inbound port"]
+        dockerd["docker daemon"]
+        job1["job container<br/>gVisor (runsc)"]
+        job2["job container<br/>gVisor (runsc)"]
+    end
+
+    browser -- "HTTPS: pages, POST /runs, SSE" --> caddy
+    caddy --> web
+    web --> pg
+    web -- "publish jobs<br/>read events" --> nats
+    runner -- "pull jobs<br/>publish events" --> nats
+    runner -- "docker socket" --> dockerd
+    dockerd --> job1
+    dockerd --> job2
 ```
 
-- **web** never touches the docker socket. Only **runner** does, which keeps the blast radius small.
-- **runner** (`runner/`, Axum) handles `POST /run {files, mode: build|run|test}`, authenticated with a bearer token (`RUNNER_TOKEN`):
-  1. It validates the project: `Cargo.toml` or `.rs` modules under `src/`, `src/main.rs` required, at most 50 files and 256 KiB, and `Cargo.toml` dependencies only from the allowlist.
-  2. It waits up to 10s for a free slot (`RUNNER_CONCURRENCY`, default 2). Requests still waiting after that get a 429.
-  3. It runs `docker run --rm -i --runtime $RUNNER_RUNTIME --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --cpus 1 --pids-limit 256 --ulimit fsize=100MiB` and writes `src/` into the container as a tar stream on stdin. Nothing is bind-mounted, so the runner can itself run in a container against the host daemon (docker socket mounted).
-  4. Each stream is capped at 64 KB. The sandbox stops builds after 45s and runs after 10s (exit 124), the runner kills a job after 70s, and a drop guard kills the container if the request is abandoned.
-  5. It returns `{stdout, stderr, exit_code, timed_out, truncated, duration_ms}`.
-- **sandbox image** (`sandbox/`): Rust plus the allowlisted crates in `sandbox/Cargo.toml`, pre-compiled for `dev` and `test`, running as the unprivileged `sandbox` user.
-  - **The image owns the manifest.** A user's `Cargo.toml` is only checked against the allowlist, which the runner embeds from `sandbox/Cargo.toml`, so the two can't drift apart. Builds then use the image's manifest and lockfile, so they always hit the warm `target/`.
+| Component | Role | Reaches |
+|---|---|---|
+| **web** | Pages, validation, persistence, `POST /runs`, the SSE stream | Postgres, NATS |
+| **NATS** | Work queue for jobs, short-lived log of run events, cancel signals | nothing; others connect to it |
+| **runner** | Pulls jobs, runs them in sandbox containers, publishes events | NATS, the docker socket |
+| **job container** | One per run: compiles and runs user code under gVisor, no network | nothing |
+
+Only the runner holds the docker socket, which is root on the host. It connects **out** to NATS and listens on nothing, so no request path leads to it. Web never touches docker.
+
+## Run pipeline
+
+### Flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant W as web
+    participant N as NATS JetStream
+    participant R as runner
+    participant C as job container (gVisor)
+
+    B->>W: POST /runs {mode, files}
+    W->>W: validate (codebox-protocol)
+    W->>N: publish runs.jobs {run_id, mode, files}
+    N-->>W: ack (queued)
+    W-->>B: 202 {run_id}
+    B->>W: GET /runs/{id}/events (EventSource)
+    W->>N: ordered consumer on runs.{id}.events
+    Note over R: pulls only when it has a free slot
+    N->>R: job
+    R->>N: event: stage = building
+    N-->>W: event
+    W-->>B: SSE event
+    R->>C: docker run -d, then docker exec: extract, build
+    C-->>R: compiler output
+    R->>N: events: output (stderr chunks)
+    R->>C: docker exec: run / test
+    C-->>R: program output
+    R->>N: events: stage = running, output (stdout chunks)
+    R->>N: event: exited {code, duration_ms, timed_out, truncated}
+    R->>N: ack job
+    R->>C: docker rm -f
+    N-->>W: remaining events
+    W-->>B: SSE events, then close
+
+    opt Stop button
+        B->>W: POST /runs/{id}/cancel
+        W->>N: publish runs.{id}.cancel
+        N->>R: cancel
+        R->>C: docker rm -f
+        R->>N: event: exited {cancelled: true}
+    end
+```
+
+1. **Submit.** Web validates the project with the shared `codebox-protocol` crate, generates an unguessable run id (UUID v4), and publishes the job with `Nats-Msg-Id` set to the run id, so a retried publish isn't queued twice. It answers `202 {run_id}` at once. If the queue is full, the publish is rejected and web returns 429.
+2. **Stream.** The browser opens an `EventSource` on `/runs/{id}/events`. Web serves it with Laravel's `EventStream`, fed by an ordered JetStream consumer filtered to `runs.{id}.events`. Events are stored in the stream, so a browser that connects late, or reconnects with `Last-Event-ID` (the stream sequence), replays everything it missed. The response ends after the final event.
+3. **Execute.** A runner pulls a job only when it has a free slot, so extra work waits in the queue instead of being refused, and adding runners adds capacity. It starts one container per job and drives it with `docker exec`, one stage at a time, so each stage has its own timeout, exit code and stage event.
+4. **Finish.** The runner publishes the final event, acks the job, and removes the container.
+
+### Job lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: POST /runs
+    queued --> expired: not picked up within 2 min
+    queued --> building: runner pulls job
+    building --> running: build ok (mode run or test)
+    building --> exited: build failed, or mode build
+    running --> exited: process ends
+    building --> timed_out: 45 s
+    running --> timed_out: 10 s
+    building --> cancelled: Stop
+    running --> cancelled: Stop
+    building --> failed: runner or docker error
+    running --> failed: runner or docker error
+    expired --> [*]
+    exited --> [*]
+    timed_out --> [*]
+    cancelled --> [*]
+    failed --> [*]
+```
+
+`timed_out` and `cancelled` are reported as `exited` events with a flag set; `failed` means the platform broke, not the user's code. A job whose runner dies mid-run is redelivered once.
+
+### NATS layout
+
+| Name | Kind | Subjects | Settings | Purpose |
+|---|---|---|---|---|
+| `RUN_JOBS` | stream | `runs.jobs` | work-queue retention, max age 2 min, max 100 messages (new ones rejected) | The queue. Old jobs expire because their user has given up. |
+| `runners` | durable pull consumer on `RUN_JOBS` | | explicit ack, ack wait 90 s with in-progress acks, max deliver 2 | Shared by every runner; each job goes to one. |
+| `RUN_EVENTS` | stream | `runs.*.events` | limits retention, memory storage, max age 5 min, max 256 MiB | Replayable per-run event log for SSE. |
+| — | core subject | `runs.{id}.cancel` | not stored | Stop requests, heard by the runner that owns the job. |
+
+Services create streams and consumers at startup with idempotent `get_or_create` calls; nothing is configured by hand.
+
+### Messages
+
+Defined once in `crates/protocol` and used by both web and runner. All are JSON.
+
+```jsonc
+// runs.jobs
+{ "run_id": "6f1c…", "mode": "run", "files": [{ "path": "src/main.rs", "content": "fn main() {}" }] }
+
+// runs.{id}.events: one of
+{ "type": "stage", "stage": "building" }                 // building | running
+{ "type": "output", "stream": "stderr", "data": "   Compiling playground…\n" }
+{ "type": "exited", "stage": "running", "code": 0, "duration_ms": 412,
+  "timed_out": false, "cancelled": false, "truncated": false }
+{ "type": "failed", "message": "the sandbox failed to start" }
+```
+
+Output is batched (flushed every ~50 ms or 4 KiB) to keep the message count down, and each stream is capped at 64 KiB; the rest is drained and dropped, and `truncated` is set.
+
+## Sandbox
+
+- **Image** (`sandbox/`): Rust plus the allowlisted crates in `sandbox/Cargo.toml`, pre-compiled for `dev` and `test`, running as the unprivileged `sandbox` user.
+  - **The image owns the manifest.** A user's `Cargo.toml` is only checked against the allowlist, which `codebox-protocol` embeds from `sandbox/Cargo.toml`, so the two can't drift apart. Builds use the image's manifest and lockfile, so they always hit the warm `target/`.
   - **Files are extracted with fresh mtimes** (`tar -m`). Cargo decides what to rebuild by mtime, so archived timestamps older than the pre-built `target/` would make it run the image's placeholder binary.
-- **Project mapping**: a project is one Cargo package, with editor files mapped to `src/**/*.rs` + `Cargo.toml`.
+- **Container limits**: `--runtime runsc --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --memory-swap 1g --cpus 1 --pids-limit 256 --ulimit fsize=100MiB --ulimit nofile=1024`. Nothing is bind-mounted: source goes in as a tar stream on stdin, so the runner can itself run in a container against the host daemon.
+- **Time limits**: build 45 s, run 10 s, enforced per stage by the runner, which removes the container when a limit is hit.
+- **gVisor is enforced.** Docker only starts and manages the containers; the runtime is what isolates them. The default `runc` runs user code on the host kernel, so the runner refuses to start with any runtime other than `runsc` unless `RUNNER_ALLOW_INSECURE_RUNTIME=true`. Only the local compose file sets that, because gVisor is Linux only (#62). CI proves the sandbox tests pass under `runsc` (#35).
+- **Project mapping**: a project is one Cargo package: `Cargo.toml` plus `.rs` modules under `src/`, `src/main.rs` required, at most 50 files and 256 KiB.
 
 ## Data model
 
-- `projects(id short_nanoid PK, parent_id NULL FK, title, edition, created_at, creator_ip_hash)`
-- `project_files(project_id FK, path, content TEXT, PK(project_id, path))`
+```mermaid
+erDiagram
+    projects ||--o{ project_files : contains
+    projects ||--o{ projects : "forked into"
+    projects {
+        string id PK "short nanoid"
+        string parent_id FK "nullable"
+        string title
+        string edition
+        timestamp created_at
+        string creator_ip_hash
+    }
+    project_files {
+        string project_id PK, FK
+        string path PK
+        text content
+    }
+```
 
-Every save creates a new snapshot ID, so links never change. A fork is a save under a new ID with `parent_id` set.
+Every save creates a new snapshot ID, so links never change. A fork is a save under a new ID with `parent_id` set. Runs aren't stored in Postgres: their events live in NATS for five minutes.
 
 ## Routes
 
 | Route | Purpose |
 |---|---|
-| `GET /` | New project with a default `main.rs` |
+| `GET /` | New project with the starter files |
 | `GET /p/{id}` | Editor loaded with a snapshot |
 | `POST /p` | Save a snapshot, then redirect to `/p/{new_id}` |
-| `POST /run` | Validate, call the runner, return the output (SSE streaming later) |
+| `POST /runs` | Validate and queue a run; `202 {run_id}`, or 422 / 429 |
+| `GET /runs/{id}/events` | SSE stream of the run's events, replayable with `Last-Event-ID` |
+| `POST /runs/{id}/cancel` | Stop the run |
 | `GET /up` | Health check (built in) |
 
 ## Repository layout
 
 ```
-app/        Laravel for Rust app (Inertia + Svelte pages); see app/AGENTS.md
-runner/     Axum sandbox orchestration service
-sandbox/    Job image: toolchain + pre-compiled allowlisted crates
-deploy/     Production docker compose, Caddyfile, deploy.sh
-docs/       This document
+app/              Laravel for Rust app (Inertia + Svelte pages); see app/AGENTS.md
+runner/           Job worker: JetStream consumer + sandbox orchestration
+crates/protocol/  Shared job and event types, project validation, crate allowlist
+sandbox/          Job image: toolchain + pre-compiled allowlisted crates
+deploy/           Production docker compose, Caddyfile, deploy.sh
+docs/             This document
 compose.yaml (local infra), Taskfile.yml, mprocs.yaml, devbox.json, rust-toolchain.toml
 ```
 
@@ -77,21 +225,33 @@ compose.yaml (local infra), Taskfile.yml, mprocs.yaml, devbox.json, rust-toolcha
 
 - **Rust**: `rust-toolchain.toml` (1.100.1).
 - **Node**: pinned to the newest devbox (nixpkgs) version, 26.11.1, in `devbox.json`, `app/.nvmrc` and the Dockerfile. All three must match, or npm writes a lockfile that CI's `npm ci` rejects. Dependabot ignores the node image for this reason.
-- **Postgres**: 19 in CI and production, 18.6 locally until nixpkgs ships 19 stable. Images for 18+ keep data under `/var/lib/postgresql`.
+- **Postgres**: 19 (`postgres:19-alpine`) everywhere. Images for 18+ keep data under `/var/lib/postgresql`.
+- **NATS**: `nats:2.15.3-alpine`, client `async-nats` 0.53.
 - **TypeScript 7.1 (RC)**: svelte-check's TS 7 support needs content mappers, which arrived in 7.1. A root `"typescript": "$typescript"` npm override is needed because prerelease versions don't match `^7.1.0` peer ranges. The mapper is configured in `tsconfig.svelte.json` because vp's type-aware lint rejects mappers without `--runExternalCode`. Drop the override once 7.1 is stable.
 
 ## Local development
 
 One command: `devbox shell` then `task dev`.
-- devbox provides the toolchain (Rust, Node, go-task, mprocs).
-- Infrastructure runs in Docker (`compose.yaml`).
-- `task dev` sets up whatever is missing (Laravel CLI, `app/.env` + key, npm deps, sandbox image), then starts Postgres and runs migrations, starts the runner, and launches mprocs.
+
+```mermaid
+flowchart TD
+    dev["task dev"] --> setup["setup if missing:<br/>Laravel CLI, app/.env + key,<br/>npm deps, sandbox image"]
+    setup --> infra["docker compose up --wait:<br/>Postgres, NATS"]
+    infra --> migrate["laravel migrate"]
+    migrate --> runner["docker compose up --build runner"]
+    runner --> mprocs["mprocs"]
+    mprocs --> panes["panes: db, nats, runner,<br/>server, queue, vite"]
+    mprocs -- "q" --> stop["docker compose stop"]
+```
+
+- devbox provides the toolchain (Rust, Node, go-task, mprocs). Infrastructure runs in Docker (`compose.yaml`).
 - Quitting mprocs stops everything, containers included.
 
 | pane | runs |
 |---|---|
-| `db` | `docker compose logs -f db` (Postgres 19; the container is owned by `task dev`) |
-| `runner` | The runner container (`docker compose up --build` + logs). Restart the pane to rebuild it. It uses `RUNNER_RUNTIME=runc`, since gVisor is Linux only. |
+| `db` | `docker compose logs -f db` (the container is owned by `task dev`) |
+| `nats` | `docker compose logs -f nats` |
+| `runner` | The runner container (`docker compose up --build` + logs). Restart the pane to rebuild it. Uses `runc` with the insecure-runtime opt-in, since gVisor is Linux only. |
 | `server` | `npm run dev:server` (nodemon + `cargo run`) |
 | `queue` | `npm run dev:queue` |
 | `vite` | `npm run dev:vite` |
@@ -101,10 +261,18 @@ One command: `devbox shell` then `task dev`.
 
 ## Release process
 
-- **Trunk-based.** `main` is protected by the `main trunk` ruleset: a PR is required, the `Rust` and `Frontend` checks must pass, merges are squash-only, force pushes are blocked, and there is no bypass. Branches are short-lived, and unfinished features ship dark behind config flags.
-- **Continuous deployment.** Every green CI run on `main` triggers `deploy.yml`:
-  1. Build the arm64 image on `ubuntu-24.04-arm` and push it to GHCR, tagged with the commit SHA.
-  2. SSH to the VM and run `deploy/deploy.sh <sha>`, which pulls the image, runs `migrate --force`, runs `up -d`, health-checks the app, and rolls back to the previous tag on failure.
-  3. Smoke-test `https://$DOMAIN/up`.
+```mermaid
+flowchart LR
+    branch["short-lived branch"] --> pr["pull request"]
+    pr --> ci{"CI: Rust, Runner,<br/>Frontend"}
+    ci -- "green + squash merge" --> main["main"]
+    main --> ci2{"CI on main"}
+    ci2 -- green --> images["build arm64 images<br/>push to GHCR (sha tag)"]
+    images --> deploy["SSH: deploy.sh sha<br/>pull, migrate, up -d"]
+    deploy --> health{"health check"}
+    health -- ok --> smoke["smoke test /up"]
+    health -- fail --> rollback["roll back to previous tag"]
+```
 
-  The SSH steps stay off until the repository variable `DEPLOY_ENABLED` is `true`.
+- **Trunk-based.** `main` is protected by the `main trunk` ruleset: a PR is required, the required checks must pass, merges are squash-only, force pushes are blocked, and there is no bypass. Branches are short-lived, and unfinished features ship dark behind config flags.
+- **Continuous deployment.** Every green CI run on `main` triggers `deploy.yml`, which builds the images on `ubuntu-24.04-arm`, pushes them to GHCR, and deploys over SSH with automatic rollback. The SSH steps stay off until the repository variable `DEPLOY_ENABLED` is `true`.
