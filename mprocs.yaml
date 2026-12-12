@@ -1,7 +1,5 @@
-# Local dev orchestration: `devbox run dev`
+# Started by `task dev`, which brings Postgres up and migrates first.
 procs:
-  db:
-    shell: postgres -D "$PGDATA" -k "$PGHOST" -h 127.0.0.1 -p "$PGPORT"
   app:
     shell: laravel dev
     cwd: app

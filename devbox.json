@@ -1,12 +1,13 @@
 {
-  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.18.0/.schema/devbox.schema.json",
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.23.0/.schema/devbox.schema.json",
   "packages": [
     "rustup@latest",
     "nodejs@26.11.1",
     "postgresql@18.6",
     "cargo-nextest@latest",
     "bacon@latest",
-    "mprocs@latest"
+    "mprocs@latest",
+    "go-task@latest"
   ],
   "env": {
     "PGPORT": "5432",
@@ -17,24 +18,7 @@
     "init_hook": [
       "export PATH=\"$HOME/.laravel/bin:$PATH\"",
       "rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install",
-      "command -v laravel >/dev/null || echo 'Laravel CLI missing: run `devbox run setup`'"
-    ],
-    "scripts": {
-      "setup": [
-        "command -v laravel >/dev/null || curl -fsSL https://laravel.com/install.sh | LARAVEL_CLI_NO_MODIFY_PATH=1 sh",
-        "scripts/db-init.sh"
-      ],
-      "dev": [
-        "mprocs"
-      ],
-      "ci": [
-        "scripts/ci.sh"
-      ],
-      "test": [
-        "cargo nextest run --workspace",
-        "npm --prefix app run check",
-        "npm --prefix app test"
-      ]
-    }
+      "command -v laravel >/dev/null || echo 'First time here? Run `task setup`.'"
+    ]
   }
 }

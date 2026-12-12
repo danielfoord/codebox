@@ -14,17 +14,24 @@ Work is tracked as epics + sub-issues on the [project board](https://github.com/
 
 ## Local development
 
-Prereqs: [devbox](https://www.jetify.com/devbox), Docker (OrbStack/Docker Desktop) for the sandbox.
+Prerequisites: [devbox](https://www.jetify.com/devbox) (provides Rust, Node, Postgres, go-task, mprocs). Docker (OrbStack or Docker Desktop) is needed later for the sandbox runner.
 
 ```sh
-devbox run setup                 # Laravel CLI + local Postgres cluster/database
-devbox shell
-cd app && npm ci && laravel migrate && cd ..
-devbox run dev                   # mprocs: db, app (server + queue + vite)
-devbox run test
+devbox shell      # enter the toolchain environment
+task setup        # first time only: Laravel CLI, app/.env + key, Postgres, npm deps, migrations
+task dev          # app at http://127.0.0.1:8000 (server, queue worker, Vite in mprocs)
 ```
 
-App: http://127.0.0.1:8000
+Other tasks (`task --list` shows all):
+
+| Task | What it does |
+|---|---|
+| `task ci` | Exactly what CI runs, with `CI=true`. Run before pushing. |
+| `task test` | Rust and frontend unit tests |
+| `task fix` | Auto-format Rust and frontend code |
+| `task migrate` | Run pending migrations |
+| `task db:up` / `task db:down` | Start / stop the local Postgres (it runs in the background) |
+| `task db:reset` | Drop, recreate and migrate the local database |
 
 ## Release
 
