@@ -49,6 +49,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       nats: { condition: service_healthy }
+    # On SIGTERM the runner stops pulling and lets jobs in progress finish (at most ~60 s).
+    stop_grace_period: 75s
 
   # Image only, never started as a service: the runner launches one container per job from it.
   sandbox:

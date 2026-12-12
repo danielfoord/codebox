@@ -66,7 +66,10 @@ impl Worker {
             // runner can take it) rather than in this process.
             let slot = tokio::select! {
                 slot = self.slots.clone().acquire_owned() => slot.expect("the semaphore is never closed"),
-                () = &mut shutdown => break,
+                () = &mut shutdown => {
+                    tracing::info!("shutting down");
+                    break;
+                }
             };
             // A pull in flight still gets a job delivered after we stop listening, which would then sit unacked
             // until JOB_ACK_WAIT. So on shutdown, let the pull finish and hand back anything it brings.
@@ -74,6 +77,7 @@ impl Worker {
             let next = tokio::select! {
                 next = &mut pull => next,
                 () = &mut shutdown => {
+                    tracing::info!("shutting down: finishing the open pull");
                     if let Ok(Some(message)) = pull.await {
                         let _ = message.ack_with(AckKind::Nak(None)).await;
                     }
@@ -95,17 +99,17 @@ impl Worker {
                 }
             }
         }
-        tracing::info!("shutting down: waiting for jobs in progress");
+        tracing::info!("waiting for jobs in progress");
         let _ = self.slots.acquire_many(self.concurrency).await;
     }
 
-    /// Waits up to 5 s for one job.
+    /// Waits up to 2 s for one job. Short, so shutdown never waits long for an open pull.
     async fn next_job(&self) -> Result<Option<jetstream::Message>, async_nats::Error> {
         let mut batch = self
             .consumer
             .batch()
             .max_messages(1)
-            .expires(Duration::from_secs(5))
+            .expires(Duration::from_secs(2))
             .messages()
             .await?;
         batch.next().await.transpose()
