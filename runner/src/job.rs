@@ -145,9 +145,11 @@ impl<C: Future<Output = ()>> Job<'_, C> {
         ));
 
         let end = tokio::select! {
-            status = child.wait() => StageEnd::Exited(status?.code()),
-            () = tokio::time::sleep(limit) => StageEnd::TimedOut,
+            // Cancel first: a cancel that arrived while the container was starting wins over the stage.
+            biased;
             () = &mut self.cancel => StageEnd::Cancelled,
+            () = tokio::time::sleep(limit) => StageEnd::TimedOut,
+            status = child.wait() => StageEnd::Exited(status?.code()),
         };
         if !matches!(end, StageEnd::Exited(_)) {
             // Killing the container ends the stage. The `docker exec` client can still take seconds to
