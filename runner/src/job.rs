@@ -52,7 +52,9 @@ pub async fn run_job(
         stderr: Budget::default(),
     };
     let outcome = job.drive(project, mode, started).await;
-    container.kill().await;
+    // Removal happens in the background (Drop), so the final event isn't held up by it.
+    drop(job);
+    drop(container);
     outcome.unwrap_or_else(|error| {
         tracing::error!(%error, "job failed");
         RunEvent::Failed {
