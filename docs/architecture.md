@@ -12,6 +12,7 @@ Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issue
 | 3. Persistence and sharing | #38 |
 | 4. Hardening | #43 |
 | 5. Later | #50 |
+| Go live (VM + CD), deferred until phases 1–3 work end to end locally | #56 |
 
 ## Decisions
 

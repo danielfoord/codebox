@@ -16,13 +16,18 @@ export default defineConfig({
         ignorePatterns: ['**/*.md', 'resources/views/**'],
     },
     plugins: lazyPlugins(() => [
-        laravel({
-            input: 'resources/js/app.ts',
-            refresh: ['resources/views/**'],
-            // The Rust server uses HTTP by default.
-            detectTls: false,
-        }),
-        inertia(),
+        // Unit tests only need Svelte; laravel-vite-plugin also refuses to start a dev server when CI is set.
+        ...(process.env.VITEST
+            ? []
+            : [
+                  laravel({
+                      input: 'resources/js/app.ts',
+                      refresh: ['resources/views/**'],
+                      // The Rust server uses HTTP by default.
+                      detectTls: false,
+                  }),
+                  inertia(),
+              ]),
         svelte(),
         tailwindcss(),
     ]),

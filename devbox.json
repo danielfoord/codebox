@@ -27,9 +27,13 @@
       "dev": [
         "mprocs"
       ],
+      "ci": [
+        "scripts/ci.sh"
+      ],
       "test": [
         "cargo nextest run --workspace",
-        "npm --prefix app run check"
+        "npm --prefix app run check",
+        "npm --prefix app test"
       ]
     }
   }
