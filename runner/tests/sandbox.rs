@@ -157,8 +157,9 @@ async fn cancels_on_request() {
     assert_eq!(exit.code, None);
     assert!(
         run.finished_at < Duration::from_secs(8),
-        "took {:?}",
-        run.finished_at
+        "took {:?}; events: {:?}",
+        run.finished_at,
+        run.timeline
     );
 }
 

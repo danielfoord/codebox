@@ -150,9 +150,16 @@ impl<C: Future<Output = ()>> Job<'_, C> {
             () = &mut self.cancel => StageEnd::Cancelled,
         };
         if !matches!(end, StageEnd::Exited(_)) {
-            // Removing the container ends the stage; its output pipes then close.
+            // Killing the container ends the stage. The `docker exec` client can still take seconds to
+            // notice (it may wait for the daemon's cleanup of the dead container), so don't wait on it for
+            // long: kill the client too, which closes the output pipes.
             self.container.kill().await;
-            let _ = child.wait().await;
+            if tokio::time::timeout(Duration::from_secs(1), child.wait())
+                .await
+                .is_err()
+            {
+                let _ = child.kill().await;
+            }
         }
         self.stdout = stdout.await.unwrap_or(self.stdout);
         self.stderr = stderr.await.unwrap_or(self.stderr);
