@@ -14,8 +14,10 @@ procs:
     shell: npm run dev:vite
     cwd: app
   runner:
-    shell: bacon run -- -p runner
-    autostart: false
+    # Restart this pane (r) to rebuild the runner after changing runner/.
+    shell: docker compose up -d --build --wait runner && docker compose logs -f runner
+    stop: SIGKILL
   sandbox-build:
-    shell: docker build -t codebox-sandbox sandbox/
+    # Start this pane (s) after changing sandbox/ to rebuild the job image.
+    shell: task sandbox:build
     autostart: false

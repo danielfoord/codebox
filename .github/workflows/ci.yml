@@ -62,6 +62,49 @@ jobs:
             - name: Test
               run: cargo test
 
+    runner:
+        name: Runner
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: runner
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Install toolchain
+              run: rustup show active-toolchain || rustup toolchain install
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: runner
+                  cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
+            - name: Unit tests
+              run: cargo test
+
+            - uses: docker/setup-buildx-action@v4
+
+            - name: Build sandbox image
+              uses: docker/build-push-action@v7
+              with:
+                  context: sandbox
+                  load: true
+                  tags: codebox-sandbox:dev
+                  cache-from: type=gha,scope=sandbox
+                  cache-to: type=gha,scope=sandbox,mode=max
+
+            - name: Sandbox tests
+              run: cargo test --test sandbox -- --ignored
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest

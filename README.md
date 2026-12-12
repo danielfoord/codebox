@@ -5,8 +5,8 @@ A multi-file Rust sandbox for the web. Laravel for Rust + Inertia/Svelte, self-h
 ## Layout
 
 - `app/` — the web app (Laravel for Rust, Inertia + Svelte 5, Tailwind). See `app/AGENTS.md`.
-- `runner/` — sandbox orchestration service (phase 2).
-- `sandbox/` — toolchain image user code compiles in (phase 2).
+- `runner/` — sandbox orchestration service (`POST /run`).
+- `sandbox/` — job image: toolchain + pre-compiled allowlisted crates.
 - `deploy/` — production docker compose stack, Caddy, deploy script.
 - `docs/architecture.md` — design and decisions.
 
@@ -18,10 +18,10 @@ Prerequisites: [devbox](https://www.jetify.com/devbox) (provides Rust, Node, go-
 
 ```sh
 devbox shell
-task dev          # the whole stack in mprocs: Postgres, server, queue worker, Vite → http://127.0.0.1:8000
+task dev          # the whole stack in mprocs: Postgres, runner, server, queue worker, Vite → http://127.0.0.1:8000
 ```
 
-The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps). Every run starts Postgres and applies pending migrations before the panes start. Quit mprocs with `q` to stop everything, Postgres included.
+The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps, the sandbox image; the first image build takes a few minutes). Every run starts Postgres and applies pending migrations before the panes start. Quit mprocs with `q` to stop everything, Postgres included.
 
 Other tasks (`task --list` shows all):
 
