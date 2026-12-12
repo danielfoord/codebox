@@ -8,7 +8,7 @@ tasks:
     silent: true
 
   dev:
-    desc: 'Run the whole stack in mprocs: Postgres, server, queue worker, Vite. Sets up whatever is missing first.'
+    desc: 'Run the whole stack in mprocs: Postgres, runner, server, queue worker, Vite. Sets up whatever is missing first.'
     interactive: true
     preconditions:
       - sh: command -v cargo && command -v mprocs
@@ -19,8 +19,10 @@ tasks:
       - task: laravel-cli
       - task: env
       - task: deps
-      # Postgres is up and migrated before any pane starts, so the server and queue never see a missing schema.
+      - task: sandbox:build
+      # Infra is up and migrated before any pane starts, so the server and queue never see a missing schema.
       - task: migrate
+      - docker compose up -d --build --wait runner
       - defer: docker compose stop
       - mprocs
 
@@ -32,16 +34,23 @@ tasks:
       - laravel migrate
 
   test:
-    desc: Run Rust and frontend unit tests
+    desc: Run Rust and frontend unit tests (app and runner)
     deps: [db:up]
-    dir: app
     cmds:
-      - cargo test
-      - npm test
+      - cd app && cargo test
+      - cd app && npm test
+      - cd runner && cargo test
 
   # Keep in step with .github/workflows/ci.yml.
   ci:
     desc: Run exactly what CI runs (CI=true). Do this before pushing.
+    env:
+      CI: 'true'
+    cmds:
+      - task: ci:app
+      - task: ci:runner
+
+  ci:app:
     deps: [db:up]
     dir: app
     env:
@@ -56,12 +65,32 @@ tasks:
       - npm test
       - npm run build
 
+  ci:runner:
+    deps: [sandbox:build]
+    dir: runner
+    env:
+      CI: 'true'
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets -- -D warnings
+      - cargo test
+      - cargo test --test sandbox -- --ignored
+
+  sandbox:build:
+    desc: Build the sandbox image (toolchain + pre-compiled crates) when sandbox/ changes
+    sources:
+      - sandbox/**/*
+    status:
+      - docker image inspect codebox-sandbox:dev >/dev/null 2>&1
+    cmds:
+      - docker compose --profile images build sandbox
+
   fix:
     desc: Auto-format Rust and frontend code
-    dir: app
     cmds:
-      - cargo fmt
-      - npm run check:fix
+      - cd app && cargo fmt
+      - cd app && npm run check:fix
+      - cd runner && cargo fmt
 
   db:up:
     desc: Start local infrastructure (Postgres) in Docker

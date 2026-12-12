@@ -1,0 +1,8 @@
+.git
+.devbox
+.task
+app/node_modules
+app/target
+app/public/build
+runner/target
+sandbox/target

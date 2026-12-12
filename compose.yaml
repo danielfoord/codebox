@@ -21,5 +21,26 @@ services:
       timeout: 3s
       retries: 30
 
+  runner:
+    build:
+      context: .
+      dockerfile: runner/Dockerfile
+    image: codebox-runner:dev
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-dev-runner-token}
+      # gVisor (runsc) is Linux-only; Docker Desktop runs jobs with the default runtime.
+      RUNNER_RUNTIME: ${RUNNER_RUNTIME:-runc}
+      SANDBOX_IMAGE: codebox-sandbox:dev
+    ports:
+      - 127.0.0.1:8070:8070
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  # Image only, never started as a service: the runner launches one container per job from it.
+  sandbox:
+    build: sandbox
+    image: codebox-sandbox:dev
+    profiles: [images]
+
 volumes:
   pgdata:
