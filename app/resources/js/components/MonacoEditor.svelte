@@ -1,0 +1,103 @@
+<script lang="ts">
+    import type * as Monaco from 'monaco-editor/editor';
+    import { onMount } from 'svelte';
+
+    import { languageFor, type ProjectFile, type Workspace } from '../lib/workspace.svelte';
+
+    let { workspace }: { workspace: Workspace } = $props();
+
+    let container: HTMLDivElement;
+    let monaco = $state<typeof Monaco | null>(null);
+    let editor = $state<Monaco.editor.IStandaloneCodeEditor | null>(null);
+
+    // One model per file keeps undo history per tab; `synced` holds the content each model last agreed on.
+    const models = new Map<string, Monaco.editor.ITextModel>();
+    const synced = new Map<string, string>();
+    const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState | null>();
+    let shown: string | null = null;
+
+    onMount(() => {
+        let destroyed = false;
+        void import('../lib/monaco').then((module) => {
+            if (destroyed) return;
+            monaco = module.monaco;
+            editor = monaco.editor.create(container, {
+                model: null,
+                theme: 'codebox',
+                automaticLayout: true,
+                fontSize: 14,
+                tabSize: 4,
+                minimap: { enabled: false },
+                scrollBeyondLastLine: false,
+                fixedOverflowWidgets: true,
+            });
+        });
+        return () => {
+            destroyed = true;
+            editor?.dispose();
+            models.forEach((model) => model.dispose());
+            models.clear();
+        };
+    });
+
+    function ensureModel(file: ProjectFile): Monaco.editor.ITextModel {
+        let model = models.get(file.path);
+        if (!model) {
+            const path = file.path;
+            const created = monaco!.editor.createModel(file.content, languageFor(path), monaco!.Uri.file(path));
+            created.onDidChangeContent(() => {
+                const value = created.getValue();
+                synced.set(path, value);
+                workspace.update(path, value);
+            });
+            models.set(path, created);
+            synced.set(path, file.content);
+            model = created;
+        }
+        return model;
+    }
+
+    // Mirror workspace files into models: create new ones, drop removed ones, apply outside edits (e.g. reset).
+    $effect(() => {
+        if (!monaco) return;
+        const paths = new Set(workspace.paths);
+        for (const [path, model] of models) {
+            if (paths.has(path)) continue;
+            model.dispose();
+            models.delete(path);
+            synced.delete(path);
+            viewStates.delete(path);
+        }
+        for (const file of workspace.files) {
+            const model = ensureModel(file);
+            if (synced.get(file.path) !== file.content) {
+                synced.set(file.path, file.content);
+                model.setValue(file.content);
+            }
+        }
+    });
+
+    $effect(() => {
+        if (!editor) return;
+        const active = workspace.active;
+        const file = active ? workspace.file(active) : undefined;
+        if (active === shown && editor.getModel()) return;
+        if (shown) viewStates.set(shown, editor.saveViewState());
+        shown = file ? file.path : null;
+        editor.setModel(file ? ensureModel(file) : null);
+        if (file) {
+            const state = viewStates.get(file.path);
+            if (state) editor.restoreViewState(state);
+            editor.focus();
+        }
+    });
+</script>
+
+<div class="relative h-full w-full">
+    <div bind:this={container} class="h-full w-full"></div>
+    {#if !monaco}
+        <p class="absolute inset-0 grid place-items-center text-sm text-zinc-500">Loading editor…</p>
+    {:else if !workspace.active}
+        <p class="absolute inset-0 grid place-items-center text-sm text-zinc-500">Open a file from the explorer</p>
+    {/if}
+</div>
