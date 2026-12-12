@@ -119,6 +119,28 @@ pub fn source_tar(project: &Project) -> Vec<u8> {
     archive.into_inner().expect("writing to a Vec cannot fail")
 }
 
+/// Reads a tar of `src/` (as written by the `export` stage) into a map from `src/...` path to content.
+/// Entries that aren't UTF-8 regular files are skipped.
+pub fn read_sources(archive: &[u8]) -> std::io::Result<std::collections::HashMap<String, String>> {
+    let mut sources = std::collections::HashMap::new();
+    for entry in tar::Archive::new(archive).entries()? {
+        let mut entry = entry?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let path = entry
+            .path()?
+            .to_string_lossy()
+            .trim_start_matches("./")
+            .to_owned();
+        let mut content = String::new();
+        if std::io::Read::read_to_string(&mut entry, &mut content).is_ok() {
+            sources.insert(format!("src/{path}"), content);
+        }
+    }
+    Ok(sources)
+}
+
 #[cfg(test)]
 mod tests {
     use codebox_protocol::File;
@@ -149,5 +171,24 @@ mod tests {
             .map(|entry| entry.unwrap().path().unwrap().display().to_string())
             .collect();
         assert_eq!(paths, ["main.rs", "util.rs"]);
+    }
+
+    #[test]
+    fn reads_sources_back_from_a_tar_of_src() {
+        let files = vec![
+            File {
+                path: "src/main.rs".into(),
+                content: "fn main() {}\n".into(),
+            },
+            File {
+                path: "src/a/b.rs".into(),
+                content: "pub fn b() {}\n".into(),
+            },
+        ];
+        let tar = source_tar(&Project::validate(files).unwrap());
+        let sources = read_sources(&tar).unwrap();
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources["src/main.rs"], "fn main() {}\n");
+        assert_eq!(sources["src/a/b.rs"], "pub fn b() {}\n");
     }
 }

@@ -121,4 +121,24 @@ describe('Workspace', () => {
         workspace.persist();
         expect(storage.length).toBe(0);
     });
+
+    it('applies outside edits only to files unchanged since they were sent', () => {
+        const workspace = new Workspace(null, starter, memoryStorage());
+        const sent = workspace.files.map((file) => ({ ...file }));
+        const [first, second] = sent;
+        workspace.update(second.path, `${second.content}// edited while formatting\n`);
+
+        const applied = workspace.applyEdits(
+            [
+                { path: first.path, content: 'formatted first\n' },
+                { path: second.path, content: 'formatted second\n' },
+                { path: 'src/gone.rs', content: 'ignored\n' },
+            ],
+            sent,
+        );
+
+        expect(applied).toEqual([first.path]);
+        expect(workspace.file(first.path)?.content).toBe('formatted first\n');
+        expect(workspace.file(second.path)?.content).toContain('edited while formatting');
+    });
 });

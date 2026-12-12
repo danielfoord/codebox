@@ -251,3 +251,67 @@ async fn caps_output() {
     assert_eq!(run.stdout().len(), OUTPUT_LIMIT);
     assert_eq!(exit.code, Some(0));
 }
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn clippy_reports_lints_without_running() {
+    let run = run(
+        Mode::Clippy,
+        &[(
+            "src/main.rs",
+            "fn main() {\n    let ready = true;\n    if ready == true {\n        println!(\"never printed\");\n    }\n}\n",
+        )],
+    )
+    .await;
+    let exit = run.exit();
+    assert_eq!((exit.stage, exit.code), (Stage::Building, Some(0)));
+    assert_eq!(run.stages(), [Stage::Building]);
+    assert!(
+        run.stderr().contains("clippy::bool_comparison"),
+        "{}",
+        run.stderr()
+    );
+    assert!(!run.stdout().contains("never printed"));
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn formats_sources_and_sends_back_only_changed_files() {
+    let tidy = "pub fn tidy() {}\n";
+    let run = run(
+        Mode::Format,
+        &[
+            (
+                "src/main.rs",
+                "mod tidy;\nfn main(){let x=1;println!(\"{x}\");}",
+            ),
+            ("src/tidy.rs", tidy),
+        ],
+    )
+    .await;
+    let exit = run.exit();
+    assert_eq!(
+        (exit.stage, exit.code),
+        (Stage::Building, Some(0)),
+        "{}",
+        run.stderr()
+    );
+    let formatted = run.formatted().expect("a formatted event");
+    assert_eq!(formatted.len(), 1, "only main.rs changed");
+    assert_eq!(formatted[0].path, "src/main.rs");
+    assert_eq!(
+        formatted[0].content,
+        "mod tidy;\nfn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn format_reports_syntax_errors_and_changes_nothing() {
+    let run = run(Mode::Format, &[("src/main.rs", "fn main( {")]).await;
+    let exit = run.exit();
+    assert_eq!(exit.stage, Stage::Building);
+    assert_ne!(exit.code, Some(0));
+    assert!(run.formatted().is_none());
+    assert!(run.stderr().contains("error"), "{}", run.stderr());
+}

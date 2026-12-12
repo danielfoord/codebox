@@ -3,7 +3,7 @@
 # `docker exec`, so each stage gets its own output, exit code and time limit (enforced by the runner).
 set -eu
 
-case "${1:?usage: sandbox-stage extract|build|run|test-build|test}" in
+case "${1:?usage: sandbox-stage extract|build|run|test-build|test|clippy|format|export}" in
     extract)
         # Reads the project's src/ directory as a tar stream on stdin.
         # -m stamps files with the current time: cargo rebuilds by mtime, and the pre-built target/ is newer than
@@ -16,6 +16,10 @@ case "${1:?usage: sandbox-stage extract|build|run|test-build|test}" in
     run) exec ./target/debug/playground ;;
     test-build) exec cargo test --offline --quiet --no-run ;;
     test) exec cargo test --offline --quiet ;;
+    clippy) exec cargo clippy --offline --quiet ;;
+    format) exec cargo fmt ;;
+    # Writes src/ as a tar stream to stdout: how the formatted sources get back to the runner.
+    export) exec tar -c -f - -C src . ;;
     *)
         echo "unknown stage: $1" >&2
         exit 2

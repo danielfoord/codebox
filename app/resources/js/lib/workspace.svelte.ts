@@ -100,6 +100,22 @@ export class Workspace {
         if (file && file.content !== content) file.content = content;
     }
 
+    /**
+     * Applies outside edits (e.g. rustfmt's output) made against `base`, skipping any file edited since.
+     * Returns the paths that changed.
+     */
+    applyEdits(edits: ProjectFile[], base: ProjectFile[]): string[] {
+        const applied: string[] = [];
+        for (const edit of edits) {
+            const sent = base.find((file) => file.path === edit.path);
+            const current = this.file(edit.path);
+            if (!sent || !current || current.content !== sent.content) continue;
+            this.update(edit.path, edit.content);
+            applied.push(edit.path);
+        }
+        return applied;
+    }
+
     create(path: string): string | null {
         const error = validatePath(path, this.paths);
         if (error) return error;

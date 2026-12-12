@@ -32,16 +32,19 @@
     const run = new RunSession();
 
     function start(mode: Mode) {
-        void run.start(mode, $state.snapshot(workspace.files));
+        const files = $state.snapshot(workspace.files);
+        void run.start(mode, files, (formatted) => workspace.applyEdits(formatted, files));
     }
 
-    // Ctrl/Cmd+Enter runs the project from anywhere. Handled while capturing, before Monaco (which binds
-    // it to "insert line below") sees it.
+    // Ctrl/Cmd+Enter runs and Shift+Alt+F formats, from anywhere. Handled while capturing, before Monaco
+    // (which binds both itself) sees them.
     function onkeydowncapture(event: KeyboardEvent) {
-        if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+        const runKey = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+        const formatKey = event.code === 'KeyF' && event.shiftKey && event.altKey;
+        if (!runKey && !formatKey) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!run.busy) start('run');
+        if (!run.busy) start(runKey ? 'run' : 'format');
     }
 
     function reset() {
@@ -81,6 +84,18 @@
             </button>
             <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('test')}>
                 Test
+            </button>
+            <button type="button" class="{button} bg-zinc-800 hover:bg-zinc-700" disabled={run.busy} onclick={() => start('clippy')}>
+                Clippy
+            </button>
+            <button
+                type="button"
+                class="{button} bg-zinc-800 hover:bg-zinc-700"
+                disabled={run.busy}
+                title="Format with rustfmt (Shift+Alt+F)"
+                onclick={() => start('format')}
+            >
+                Format
             </button>
         </div>
         <div class="ml-auto flex gap-2">

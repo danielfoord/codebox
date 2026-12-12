@@ -70,6 +70,14 @@ impl Run {
             .map(|(at, _)| *at)
     }
 
+    /// The files a format run sent back, if it sent any.
+    pub fn formatted(&self) -> Option<&[File]> {
+        self.events().find_map(|event| match event {
+            RunEvent::Formatted { files } => Some(files.as_slice()),
+            _ => None,
+        })
+    }
+
     pub fn stages(&self) -> Vec<Stage> {
         self.events()
             .filter_map(|event| match event {

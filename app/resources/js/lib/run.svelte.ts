@@ -1,6 +1,6 @@
 import type { ProjectFile } from './workspace.svelte';
 
-export type Mode = 'run' | 'build' | 'test';
+export type Mode = 'run' | 'build' | 'test' | 'clippy' | 'format';
 export type Stage = 'building' | 'running';
 export type OutputStream = 'stdout' | 'stderr';
 
@@ -19,6 +19,7 @@ export type RunEvent =
     | { type: 'queued' }
     | { type: 'stage'; stage: Stage }
     | { type: 'output'; stream: OutputStream; data: string }
+    | { type: 'formatted'; files: ProjectFile[] }
     | Exited
     | { type: 'failed'; message: string };
 
@@ -35,11 +36,13 @@ export interface RunState {
     /** Output in arrival order; consecutive writes to the same stream are merged. */
     chunks: Chunk[];
     exit: Exited | null;
+    /** Format mode: how many files rustfmt changed. */
+    formatted: number | null;
     /** Why the run couldn't start or didn't finish (validation, queue full, platform failure). */
     error: string | null;
 }
 
-export const idle: RunState = { phase: 'idle', mode: null, chunks: [], exit: null, error: null };
+export const idle: RunState = { phase: 'idle', mode: null, chunks: [], exit: null, formatted: null, error: null };
 
 export function isFinal(event: RunEvent): boolean {
     return event.type === 'exited' || event.type === 'failed';
@@ -60,6 +63,8 @@ export function reduce(state: RunState, event: RunEvent): RunState {
                     : [...state.chunks, { stream: event.stream, data: event.data }];
             return { ...state, chunks };
         }
+        case 'formatted':
+            return { ...state, formatted: event.files.length };
         case 'exited':
             return { ...state, phase: 'finished', exit: event };
         case 'failed':
@@ -76,6 +81,8 @@ export function describe(state: RunState): string {
         case 'queued':
             return 'Queued…';
         case 'building':
+            if (state.mode === 'clippy') return 'Running Clippy…';
+            if (state.mode === 'format') return 'Formatting…';
             return 'Building…';
         case 'running':
             return state.mode === 'test' ? 'Testing…' : 'Running…';
@@ -86,6 +93,14 @@ export function describe(state: RunState): string {
             if (exit.cancelled) return `Stopped after ${seconds}`;
             if (exit.timed_out)
                 return `Timed out ${exit.stage === 'building' ? 'building' : 'running'} after ${seconds}`;
+            if (state.mode === 'clippy')
+                return exit.code === 0 ? `Clippy finished in ${seconds}` : `Clippy found errors in ${seconds}`;
+            if (state.mode === 'format') {
+                if (exit.code !== 0) return `rustfmt failed in ${seconds}`;
+                const changed = state.formatted ?? 0;
+                if (changed === 0) return 'Already formatted';
+                return `Formatted ${changed} ${changed === 1 ? 'file' : 'files'} in ${seconds}`;
+            }
             if (exit.stage === 'building' && exit.code !== 0) return `Build failed in ${seconds}`;
             return `Exited with code ${exit.code ?? '?'} in ${seconds}`;
         }
@@ -136,7 +151,8 @@ export class RunSession {
         return this.state.phase !== 'idle' && this.state.phase !== 'finished';
     }
 
-    async start(mode: Mode, files: ProjectFile[]): Promise<void> {
+    /** `onformatted` receives rustfmt's changed files in format mode. */
+    async start(mode: Mode, files: ProjectFile[], onformatted?: (files: ProjectFile[]) => void): Promise<void> {
         if (this.busy) return;
         this.#close();
         this.state = { ...idle, phase: 'submitting', mode };
@@ -171,6 +187,7 @@ export class RunSession {
             if (this.#id !== id) return;
             const event: RunEvent = JSON.parse(message.data);
             this.state = reduce(this.state, event);
+            if (event.type === 'formatted') onformatted?.(event.files);
             if (isFinal(event)) this.#close();
         });
     }
