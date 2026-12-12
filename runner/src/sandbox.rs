@@ -40,7 +40,7 @@ impl Sandbox {
     }
 }
 
-/// A running job container. Dropping it removes the container, whatever state the job is in.
+/// A running job container. Dropping it removes the container in the background, whatever state the job is in.
 pub struct Container {
     name: String,
 }
@@ -67,10 +67,12 @@ impl Container {
             .spawn()
     }
 
-    /// Removes the container now, which also ends any stage running in it.
+    /// Kills the container's processes now (SIGKILL), which ends any stage running in it. Removing the
+    /// container is left to `Drop`: deleting its writable layer (a copy of `target/`) can take seconds on a
+    /// slow disk, and nothing should wait for that.
     pub async fn kill(&self) {
         let _ = Command::new("docker")
-            .args(["rm", "--force", &self.name])
+            .args(["kill", &self.name])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()

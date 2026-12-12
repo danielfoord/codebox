@@ -5,28 +5,51 @@ mod support;
 
 use std::time::Duration;
 
-use codebox_protocol::{Mode, Project, Stage};
-use codebox_runner::job::run_job;
+use codebox_protocol::{Mode, Project, RunEvent, Stage};
+use codebox_runner::job::{RUN_LIMIT, run_job};
 use codebox_runner::output::OUTPUT_LIMIT;
 use support::{Run, files, sandbox};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-async fn run_until(mode: Mode, sources: &[(&str, &str)], cancel_after: Option<Duration>) -> Run {
+/// Runs a job, collecting its events. With `cancel_after_running`, cancels it that long after it
+/// reaches the running stage: timing from the start would include container startup, which takes
+/// seconds on a busy CI machine.
+async fn run_until(
+    mode: Mode,
+    sources: &[(&str, &str)],
+    cancel_after_running: Option<Duration>,
+) -> Run {
     let project = Project::validate(files(sources)).unwrap();
     let (sender, mut receiver) = mpsc::channel(1024);
+    let (running, reached_running) = tokio::sync::oneshot::channel::<()>();
     let started = Instant::now();
     let collecting = tokio::spawn(async move {
+        let mut running = Some(running);
         let mut timeline = Vec::new();
         while let Some(event) = receiver.recv().await {
+            if event
+                == (RunEvent::Stage {
+                    stage: Stage::Running,
+                })
+            {
+                running.take().map(|running| running.send(()));
+            }
             timeline.push((started.elapsed(), event));
         }
         timeline
     });
-    let cancel = async move {
-        match cancel_after {
-            Some(delay) => tokio::time::sleep(delay).await,
-            None => std::future::pending().await,
+    let cancelled_at = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let cancel = {
+        let cancelled_at = cancelled_at.clone();
+        async move {
+            match cancel_after_running {
+                Some(delay) if reached_running.await.is_ok() => {
+                    tokio::time::sleep(delay).await;
+                    *cancelled_at.lock().unwrap() = Some(started.elapsed());
+                }
+                _ => std::future::pending().await,
+            }
         }
     };
     let last = run_job(&sandbox(), &project, mode, sender.clone(), cancel).await;
@@ -36,6 +59,7 @@ async fn run_until(mode: Mode, sources: &[(&str, &str)], cancel_after: Option<Du
     Run {
         timeline: collecting.await.unwrap(),
         finished_at,
+        cancelled_at: *cancelled_at.lock().unwrap(),
     }
 }
 
@@ -149,16 +173,18 @@ async fn cancels_on_request() {
             "src/main.rs",
             "fn main() { loop { std::hint::spin_loop(); } }",
         )],
-        Some(Duration::from_secs(3)),
+        Some(Duration::from_secs(1)),
     )
     .await;
     let exit = run.exit();
-    assert!(exit.cancelled && !exit.timed_out);
+    assert!(exit.cancelled && !exit.timed_out, "{:?}", run.timeline);
     assert_eq!(exit.code, None);
+    let cancelled_at = run.cancelled_at.expect("the test cancelled the run");
     assert!(
-        run.finished_at < Duration::from_secs(8),
-        "took {:?}",
-        run.finished_at
+        run.finished_at - cancelled_at < Duration::from_secs(3),
+        "cancel took {:?}; events: {:?}",
+        run.finished_at - cancelled_at,
+        run.timeline
     );
 }
 
@@ -169,7 +195,12 @@ async fn stops_programs_that_run_too_long() {
     let exit = run.exit();
     assert!(exit.timed_out && !exit.cancelled);
     assert_eq!(exit.stage, Stage::Running);
-    assert!(exit.duration_ms < 20_000, "took {}ms", exit.duration_ms);
+    // Measured from the running stage: container startup varies a lot on busy CI machines.
+    let running = run.finished_at - run.stage_at(Stage::Running).expect("reached running");
+    assert!(
+        running >= RUN_LIMIT && running < RUN_LIMIT + Duration::from_secs(3),
+        "ran for {running:?}"
+    );
 }
 
 #[tokio::test]
