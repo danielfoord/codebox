@@ -91,6 +91,10 @@ pub enum RunEvent {
         stream: OutputStream,
         data: String,
     },
+    /// Format mode: the sources rustfmt changed, with their new content. Sent before `Exited`.
+    Formatted {
+        files: Vec<File>,
+    },
     Exited {
         /// The stage that ended the run.
         stage: Stage,
@@ -169,6 +173,15 @@ mod tests {
                     data: "warning\n".into(),
                 },
                 json!({ "type": "output", "stream": "stderr", "data": "warning\n" }),
+            ),
+            (
+                RunEvent::Formatted {
+                    files: vec![File {
+                        path: "src/main.rs".into(),
+                        content: "fn main() {}\n".into(),
+                    }],
+                },
+                json!({ "type": "formatted", "files": [{ "path": "src/main.rs", "content": "fn main() {}\n" }] }),
             ),
             (
                 RunEvent::Exited {

@@ -31,6 +31,10 @@ pub enum Mode {
     Build,
     Run,
     Test,
+    /// `cargo clippy`: lints only, nothing runs.
+    Clippy,
+    /// `cargo fmt`: the formatted sources come back in a `Formatted` event.
+    Format,
 }
 
 impl Mode {
@@ -39,6 +43,8 @@ impl Mode {
             Mode::Build => "build",
             Mode::Run => "run",
             Mode::Test => "test",
+            Mode::Clippy => "clippy",
+            Mode::Format => "format",
         }
     }
 }

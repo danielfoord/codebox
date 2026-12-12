@@ -57,7 +57,7 @@
         return model;
     }
 
-    // Mirror workspace files into models: create new ones, drop removed ones, apply outside edits (e.g. reset).
+    // Mirror workspace files into models: create new ones, drop removed ones, apply outside edits (reset, format).
     $effect(() => {
         if (!monaco) return;
         const paths = new Set(workspace.paths);
@@ -72,7 +72,11 @@
             const model = ensureModel(file);
             if (synced.get(file.path) !== file.content) {
                 synced.set(file.path, file.content);
-                model.setValue(file.content);
+                // An edit rather than setValue, so Ctrl/Cmd+Z can undo outside changes such as formatting. The
+                // stack elements make it one undo step of its own, not merged with the typing before it.
+                model.pushStackElement();
+                model.pushEditOperations([], [{ range: model.getFullModelRange(), text: file.content }], () => null);
+                model.pushStackElement();
             }
         }
     });

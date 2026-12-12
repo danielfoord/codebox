@@ -73,4 +73,22 @@ group('describe', () => {
         );
         expect(describe(play([{ type: 'failed', message: 'x' }]))).toBe('Failed');
     });
+
+    it('describes clippy and format runs', () => {
+        const clippy: RunState = { ...idle, phase: 'submitting', mode: 'clippy' };
+        const format: RunState = { ...idle, phase: 'submitting', mode: 'format' };
+        const building: RunEvent = { type: 'stage', stage: 'building' };
+        const formatted: RunEvent = { type: 'formatted', files: [{ path: 'src/main.rs', content: '' }] };
+
+        expect(describe(play([building], clippy))).toBe('Running Clippy…');
+        expect(describe(play([exited({ stage: 'building' })], clippy))).toBe('Clippy finished in 0.4s');
+        expect(describe(play([exited({ stage: 'building', code: 101 })], clippy))).toBe('Clippy found errors in 0.4s');
+
+        expect(describe(play([building], format))).toBe('Formatting…');
+        expect(describe(play([formatted, exited({ stage: 'building' })], format))).toBe('Formatted 1 file in 0.4s');
+        expect(describe(play([{ type: 'formatted', files: [] }, exited({ stage: 'building' })], format))).toBe(
+            'Already formatted',
+        );
+        expect(describe(play([exited({ stage: 'building', code: 1 })], format))).toBe('rustfmt failed in 0.4s');
+    });
 });

@@ -9,9 +9,9 @@ Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issue
 | 0. Walking skeleton | #8 |
 | 1. Editor UI | #22 |
 | 2. Sandbox execution, queued and streamed | #29 |
+| 2b. Rust tooling: Clippy, rustfmt, nightly, rust-analyzer | #50 |
 | 3. Persistence and sharing | #38 |
 | 4. Hardening | #43 |
-| 5. Later | #50 |
 | Go live (VM + CD), deferred until phases 1–3 work end to end locally | #56 |
 
 ## Decisions
@@ -107,7 +107,7 @@ sequenceDiagram
 
 1. **Submit.** Web validates the project with the shared `codebox-protocol` crate, generates an unguessable run id (UUID v4), publishes the job with `Nats-Msg-Id` set to the run id, so a retried publish isn't queued twice, and publishes a `queued` event so the stream has something to show at once. It answers `202 {run_id}`. If the queue is full, the publish is rejected and web returns 429.
 2. **Stream.** The browser opens an `EventSource` on `/runs/{id}/events`. Web serves it with Laravel's `EventStream`, fed by an ordered JetStream consumer filtered to `runs.{id}.events`. Events are stored in the stream, so a browser that connects late, or reconnects with `Last-Event-ID` (the stream sequence), replays everything it missed. The response ends after the final event.
-3. **Execute.** A runner pulls a job only when it has a free slot, so extra work waits in the queue instead of being refused, and adding runners adds capacity. It starts one idle container per job and drives it with `docker exec`, one stage at a time (extract → build → run, or test-build → test), so each stage has its own timeout, exit code and stage event.
+3. **Execute.** A runner pulls a job only when it has a free slot, so extra work waits in the queue instead of being refused, and adding runners adds capacity. It starts one idle container per job and drives it with `docker exec`, one stage at a time (extract → build → run, test-build → test, clippy, or format → export), so each stage has its own timeout, exit code and stage event.
 4. **Finish.** The runner publishes the final event, acks the job, and removes the container.
 5. **Shutdown.** On SIGTERM a runner stops pulling, finishes its open pull (at most 2 s) and hands back anything it brings (nak), then lets jobs in progress finish. Its stop grace period (75 s) covers the longest job.
 
@@ -119,7 +119,7 @@ stateDiagram-v2
     queued --> expired: not picked up within 2 min
     queued --> building: runner pulls job
     building --> running: build ok (mode run or test)
-    building --> exited: build failed, or mode build
+    building --> exited: build failed, or mode build, clippy or format
     running --> exited: process ends
     building --> timed_out: 45 s
     running --> timed_out: 10 s
@@ -154,15 +154,19 @@ Defined once in `crates/protocol` and used by both web and runner. All are JSON.
 ```jsonc
 // runs.jobs
 { "run_id": "6f1c…", "mode": "run", "files": [{ "path": "src/main.rs", "content": "fn main() {}" }] }
+// mode: run | build | test | clippy | format
 
 // runs.{id}.events: one of
 { "type": "queued" }                                     // published by web
 { "type": "stage", "stage": "building" }                 // building | running
 { "type": "output", "stream": "stderr", "data": "   Compiling playground…\n" }
+{ "type": "formatted", "files": [{ "path": "src/main.rs", "content": "fn main() {}\n" }] }  // format mode: files rustfmt changed
 { "type": "exited", "stage": "running", "code": 0, "duration_ms": 412,
   "timed_out": false, "cancelled": false, "truncated": false }
 { "type": "failed", "message": "the sandbox failed to start" }
 ```
+
+Format mode runs `cargo fmt` in the sandbox, then reads `src/` back as a tar stream (capped at 1 MiB) and sends only the files rustfmt changed. The editor applies them only to files that haven't been edited since the request, as a single undoable edit.
 
 Output is batched (flushed every ~50 ms or 4 KiB) to keep the message count down, and each stream is capped at 64 KiB; the rest is drained and dropped, and `truncated` is set.
 

@@ -1,17 +1,21 @@
 use std::future::Future;
 use std::time::Duration;
 
-use codebox_protocol::{Mode, OutputStream, Project, RunEvent, Stage};
+use codebox_protocol::{File, Mode, OutputStream, Project, RunEvent, Stage};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::output::{Budget, pump};
-use crate::sandbox::{Container, Sandbox, source_tar};
+use crate::sandbox::{Container, Sandbox, read_sources, source_tar};
 
 pub const EXTRACT_LIMIT: Duration = Duration::from_secs(10);
 pub const BUILD_LIMIT: Duration = Duration::from_secs(45);
 pub const RUN_LIMIT: Duration = Duration::from_secs(10);
+pub const FORMAT_LIMIT: Duration = Duration::from_secs(10);
+/// The most a formatted `src/` may weigh as a tar stream: the project limit, room for rustfmt to grow
+/// the sources, and tar's per-file headers.
+const EXPORT_LIMIT: u64 = 1024 * 1024;
 
 enum StageEnd {
     Exited(Option<i32>),
@@ -93,29 +97,44 @@ impl<C: Future<Output = ()>> Job<'_, C> {
             }
         }
 
+        enter(&self.events, Stage::Building).await;
         let (build, run) = match mode {
+            Mode::Clippy => {
+                let end = self.stage("clippy", None, BUILD_LIMIT).await?;
+                return Ok(self.exited(Stage::Building, end, started));
+            }
+            Mode::Format => return self.format(project, started).await,
             Mode::Test => ("test-build", "test"),
             Mode::Build | Mode::Run => ("build", "run"),
         };
-        let _ = self
-            .events
-            .send(RunEvent::Stage {
-                stage: Stage::Building,
-            })
-            .await;
         let end = self.stage(build, None, BUILD_LIMIT).await?;
         if mode == Mode::Build || !end.succeeded() {
             return Ok(self.exited(Stage::Building, end, started));
         }
 
-        let _ = self
-            .events
-            .send(RunEvent::Stage {
-                stage: Stage::Running,
-            })
-            .await;
+        enter(&self.events, Stage::Running).await;
         let end = self.stage(run, None, RUN_LIMIT).await?;
         Ok(self.exited(Stage::Running, end, started))
+    }
+
+    /// Runs rustfmt, then reads the sources back and sends the ones it changed.
+    async fn format(&mut self, project: &Project, started: Instant) -> std::io::Result<RunEvent> {
+        let end = self.stage("format", None, FORMAT_LIMIT).await?;
+        if !end.succeeded() {
+            return Ok(self.exited(Stage::Building, end, started));
+        }
+        let archive = match export(self.container).await {
+            Ok(archive) => archive,
+            Err(error) => {
+                tracing::error!(%error, "reading formatted sources failed");
+                return Ok(RunEvent::Failed {
+                    message: "the formatted sources could not be read back".into(),
+                });
+            }
+        };
+        let files = changed_sources(project, &archive)?;
+        let _ = self.events.send(RunEvent::Formatted { files }).await;
+        Ok(self.exited(Stage::Building, end, started))
     }
 
     async fn stage(
@@ -181,4 +200,49 @@ impl<C: Future<Output = ()>> Job<'_, C> {
             truncated: self.stdout.truncated || self.stderr.truncated,
         }
     }
+}
+
+async fn enter(events: &mpsc::Sender<RunEvent>, stage: Stage) {
+    let _ = events.send(RunEvent::Stage { stage }).await;
+}
+
+/// Reads `src/` back out of the container as a tar stream.
+async fn export(container: &Container) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut child = container.exec("export", false)?;
+    let mut stdout = child.stdout.take().expect("piped").take(EXPORT_LIMIT + 1);
+    let mut archive = Vec::new();
+    let read = async {
+        stdout.read_to_end(&mut archive).await?;
+        child.wait().await
+    };
+    let status = tokio::time::timeout(EXTRACT_LIMIT, read)
+        .await
+        .map_err(|_| std::io::Error::other("timed out"))??;
+    if !status.success() {
+        return Err(std::io::Error::other(format!(
+            "export exited with {status}"
+        )));
+    }
+    if archive.len() as u64 > EXPORT_LIMIT {
+        return Err(std::io::Error::other("formatted sources are too large"));
+    }
+    Ok(archive)
+}
+
+/// The project's sources whose content differs in `archive` (a tar of `src/`). Paths the project didn't
+/// send are ignored: format mode only ever rewrites existing files.
+fn changed_sources(project: &Project, archive: &[u8]) -> std::io::Result<Vec<File>> {
+    let formatted = read_sources(archive)?;
+    Ok(project
+        .sources()
+        .iter()
+        .filter_map(|file| {
+            let content = formatted.get(&file.path)?;
+            (*content != file.content).then(|| File {
+                path: file.path.clone(),
+                content: content.clone(),
+            })
+        })
+        .collect())
 }
