@@ -1,12 +1,13 @@
-# The whole local stack, started by `task dev`. Quitting mprocs (q) stops everything, including Postgres.
+# The whole local stack, started by `task dev` (which starts and migrates Postgres first, and stops it when mprocs exits).
 procs:
   db:
-    shell: docker compose up db
-    stop: SIGINT
+    shell: docker compose logs -f db
   server:
-    shell: task db:wait && cd app && laravel migrate && npm run dev:server
+    shell: npm run dev:server
+    cwd: app
   queue:
-    shell: task db:wait && cd app && npm run dev:queue
+    shell: npm run dev:queue
+    cwd: app
   vite:
     shell: npm run dev:vite
     cwd: app

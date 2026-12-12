@@ -19,6 +19,9 @@ tasks:
       - task: laravel-cli
       - task: env
       - task: deps
+      # Postgres is up and migrated before any pane starts, so the server and queue never see a missing schema.
+      - task: migrate
+      - defer: docker compose stop
       - mprocs
 
   migrate:
@@ -67,18 +70,6 @@ tasks:
         msg: Docker isn't running. Start Docker Desktop and try again.
     cmds:
       - docker compose up -d --wait db
-
-  db:wait:
-    desc: Wait until Postgres accepts connections (used by the mprocs panes)
-    cmds:
-      - |
-        for i in $(seq 1 60); do
-          docker compose exec -T db pg_isready -U postgres -d codebox -q 2>/dev/null && exit 0
-          sleep 1
-        done
-        echo "Postgres didn't become ready within 60s; check the db pane." >&2
-        exit 1
-    silent: true
 
   db:down:
     desc: Stop local infrastructure (data is kept)

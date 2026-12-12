@@ -21,7 +21,7 @@ devbox shell
 task dev          # the whole stack in mprocs: Postgres, server, queue worker, Vite → http://127.0.0.1:8000
 ```
 
-The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps), and the server pane runs pending migrations on start. Quit mprocs with `q` to stop everything.
+The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps). Every run starts Postgres and applies pending migrations before the panes start. Quit mprocs with `q` to stop everything, Postgres included.
 
 Other tasks (`task --list` shows all):
 
