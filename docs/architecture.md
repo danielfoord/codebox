@@ -34,14 +34,16 @@ Caddy (TLS, reverse proxy)
 ```
 
 - **web** never touches the docker socket. Only **runner** does, which keeps the blast radius small.
-- **runner** handles `POST /run {files, mode: build|run|test, edition, channel}`:
-  1. Write the files to a tmpfs workdir.
-  2. Run `docker run --runtime=runsc --network=none --read-only --memory=1g --cpus=1 --pids-limit=256 --tmpfs /tmp`, with wall timeouts (build 45s, run 10s) and a 64 KB output cap.
-  3. Return `{stdout, stderr, exit_code, duration, timed_out}`.
-
-  A global semaphore (cores/2) bounds concurrency; overflow returns 429.
-- **sandbox image**: the Rust toolchain plus a Cargo project with ~50–100 allowlisted crates, vendored and pre-compiled. User builds run `cargo build --offline` against the warm `target/`. A user `Cargo.toml` is accepted, but its dependencies must be on the allowlist.
-- **Project mapping**: a project is one Cargo package, with editor files mapped to `src/**/*.rs` + `Cargo.toml`. Paths can't contain `..`; limits are 50 files and 256 KB total.
+- **runner** (`runner/`, Axum) handles `POST /run {files, mode: build|run|test}`, authenticated with a bearer token (`RUNNER_TOKEN`):
+  1. It validates the project: `Cargo.toml` or `.rs` modules under `src/`, `src/main.rs` required, at most 50 files and 256 KiB, and `Cargo.toml` dependencies only from the allowlist.
+  2. It waits up to 10s for a free slot (`RUNNER_CONCURRENCY`, default 2). Requests still waiting after that get a 429.
+  3. It runs `docker run --rm -i --runtime $RUNNER_RUNTIME --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --cpus 1 --pids-limit 256 --ulimit fsize=100MiB` and writes `src/` into the container as a tar stream on stdin. Nothing is bind-mounted, so the runner can itself run in a container against the host daemon (docker socket mounted).
+  4. Each stream is capped at 64 KB. The sandbox stops builds after 45s and runs after 10s (exit 124), the runner kills a job after 70s, and a drop guard kills the container if the request is abandoned.
+  5. It returns `{stdout, stderr, exit_code, timed_out, truncated, duration_ms}`.
+- **sandbox image** (`sandbox/`): Rust plus the allowlisted crates in `sandbox/Cargo.toml`, pre-compiled for `dev` and `test`, running as the unprivileged `sandbox` user.
+  - **The image owns the manifest.** A user's `Cargo.toml` is only checked against the allowlist, which the runner embeds from `sandbox/Cargo.toml`, so the two can't drift apart. Builds then use the image's manifest and lockfile, so they always hit the warm `target/`.
+  - **Files are extracted with fresh mtimes** (`tar -m`). Cargo decides what to rebuild by mtime, so archived timestamps older than the pre-built `target/` would make it run the image's placeholder binary.
+- **Project mapping**: a project is one Cargo package, with editor files mapped to `src/**/*.rs` + `Cargo.toml`.
 
 ## Data model
 
@@ -64,11 +66,11 @@ Every save creates a new snapshot ID, so links never change. A fork is a save un
 
 ```
 app/        Laravel for Rust app (Inertia + Svelte pages); see app/AGENTS.md
-runner/     Axum sandbox orchestration service (phase 2)
-sandbox/    Toolchain image with vendored crates (phase 2)
+runner/     Axum sandbox orchestration service
+sandbox/    Job image: toolchain + pre-compiled allowlisted crates
 deploy/     Production docker compose, Caddyfile, deploy.sh
 docs/       This document
-devbox.json, mprocs.yaml, rust-toolchain.toml
+compose.yaml (local infra), Taskfile.yml, mprocs.yaml, devbox.json, rust-toolchain.toml
 ```
 
 ## Versions and pinning
@@ -80,14 +82,22 @@ devbox.json, mprocs.yaml, rust-toolchain.toml
 
 ## Local development
 
-devbox provides the toolchain, and mprocs runs the processes (`devbox run dev`):
+One command: `devbox shell` then `task dev`.
+- devbox provides the toolchain (Rust, Node, go-task, mprocs).
+- Infrastructure runs in Docker (`compose.yaml`).
+- `task dev` sets up whatever is missing (Laravel CLI, `app/.env` + key, npm deps, sandbox image), then starts Postgres and runs migrations, starts the runner, and launches mprocs.
+- Quitting mprocs stops everything, containers included.
 
-| proc | command |
+| pane | runs |
 |---|---|
-| `db` | Postgres on the devbox `PGDATA` |
-| `app` | `laravel dev` (server + queue + Vite) |
-| `runner` | `bacon run -- -p runner` with `RUNNER_RUNTIME=runc`, since gVisor is Linux only |
-| `sandbox-build` | Builds the sandbox image on demand |
+| `db` | `docker compose logs -f db` (Postgres 19; the container is owned by `task dev`) |
+| `runner` | The runner container (`docker compose up --build` + logs). Restart the pane to rebuild it. It uses `RUNNER_RUNTIME=runc`, since gVisor is Linux only. |
+| `server` | `npm run dev:server` (nodemon + `cargo run`) |
+| `queue` | `npm run dev:queue` |
+| `vite` | `npm run dev:vite` |
+| `sandbox-build` | `task sandbox:build`, on demand after changing `sandbox/` |
+
+`task ci` runs exactly what CI runs, with `CI=true`, including the sandbox integration tests. Run it before pushing.
 
 ## Release process
 
