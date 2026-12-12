@@ -14,3 +14,7 @@ updates:
   - package-ecosystem: docker
     directory: /app
     schedule: { interval: weekly }
+    ignore:
+      # Node is pinned to the devbox (nixpkgs) version so npm and the lockfile match
+      # locally, in CI and in the image. Bump devbox.json, .nvmrc and the Dockerfile together.
+      - dependency-name: node
