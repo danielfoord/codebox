@@ -52,7 +52,11 @@ pub async fn events(runs: Inject<Runs>, Params(run): Params<RunId>, request: Req
             tokio::select! {
                 next = futures::StreamExt::next(&mut events) => match next {
                     Some(Ok((sequence, event))) => {
+                        let last = event.is_final();
                         sse.send(Event::new("run", Json(event)).id(sequence.to_string())).await?;
+                        if last {
+                            break;
+                        }
                     }
                     Some(Err(error)) => return Err(laravel::Error::msg(error)),
                     None => break,

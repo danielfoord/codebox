@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use async_nats::jetstream::{self, AckKind};
-use codebox_protocol::nats::{cancel_subject, ensure_streams, events_subject, runners_consumer};
+use async_nats::jetstream;
+use codebox_protocol::nats::{cancel_subject, ensure_streams, events_subject};
 use codebox_protocol::{Mode, OutputStream, RunEvent, RunId, RunJob, Stage};
 use futures::StreamExt;
 use laravel::testing::prelude::*;
@@ -36,26 +36,26 @@ impl FakeRunner {
         Self { nats, js }
     }
 
-    /// Takes the job for `run` off the queue, handing back any other job it meets.
+    /// Takes the job for `run` off the queue. It reads the stream directly rather than through the
+    /// shared `runners` consumer: parallel tests nak-ing each other's jobs would use up their deliveries.
     async fn take_job(&self, run: &RunId) -> RunJob {
-        let (jobs, _) = ensure_streams(&self.js).await.unwrap();
-        let consumer = runners_consumer(&jobs).await.unwrap();
-        for _ in 0..10 {
-            let mut batch = consumer
-                .batch()
-                .max_messages(1)
-                .expires(Duration::from_secs(1))
-                .messages()
-                .await
-                .unwrap();
-            if let Some(Ok(message)) = batch.next().await {
-                let job: RunJob = serde_json::from_slice(&message.payload).unwrap();
+        let (mut jobs, _) = ensure_streams(&self.js).await.unwrap();
+        for _ in 0..50 {
+            let state = &jobs.info().await.unwrap().state;
+            let (first, last) = (state.first_sequence, state.last_sequence);
+            for sequence in first..=last {
+                let Ok(message) = jobs.get_raw_message(sequence).await else {
+                    continue;
+                };
+                let Ok(job) = serde_json::from_slice::<RunJob>(&message.payload) else {
+                    continue;
+                };
                 if &job.run_id == run {
-                    message.ack().await.unwrap();
+                    jobs.delete_message(sequence).await.unwrap();
                     return job;
                 }
-                message.ack_with(AckKind::Nak(None)).await.unwrap();
             }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("job {run} never reached the queue");
     }
@@ -191,7 +191,7 @@ async fn unknown_runs_are_not_found(app: Application) {
         .await
         .assert_status(404);
     app.get("/runs/not-a-run/events").await.assert_status(404);
-    app.post("/runs/runs.>/cancel").await.assert_status(404);
+    app.post("/runs/runs.%3E/cancel").await.assert_status(404);
 }
 
 #[laravel::test]

@@ -1,17 +1,22 @@
 # syntax=docker/dockerfile:1.7
+# Build context is the repo root (`docker build -f app/Dockerfile .`): the app depends on crates/protocol,
+# which embeds sandbox/Cargo.toml as its crate allowlist. app/Dockerfile.dockerignore trims the context.
 
 FROM node:26.11.1-trixie-slim AS assets
 WORKDIR /src
-COPY package.json package-lock.json ./
+COPY app/package.json app/package-lock.json ./
 RUN npm ci
-COPY . .
+COPY app/ .
 RUN npm run build
 
 FROM rust:1.100.1-trixie AS server
 WORKDIR /src
-COPY . .
+COPY sandbox/Cargo.toml sandbox/Cargo.toml
+COPY crates crates
+COPY app app
+WORKDIR /src/app
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/src/app/target \
     cargo build --release --locked && cp target/release/app /usr/local/bin/codebox
 
 FROM debian:trixie-slim
@@ -22,8 +27,8 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=server /usr/local/bin/codebox /app/codebox
 COPY --from=assets /src/public ./public
-COPY resources/views ./resources/views
-COPY --chown=codebox storage ./storage
+COPY app/resources/views ./resources/views
+COPY --chown=codebox app/storage ./storage
 USER codebox
 ENV APP_ENV=production \
     APP_DEBUG=false \

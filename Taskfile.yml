@@ -50,6 +50,7 @@ tasks:
     cmds:
       - task: ci:app
       - task: ci:runner
+      - task: ci:image
 
   ci:app:
     deps: [infra:up]
@@ -79,6 +80,11 @@ tasks:
       - cd runner && cargo clippy --all-targets -- -D warnings
       - cd runner && cargo test
       - cd runner && cargo test --test sandbox --test worker -- --ignored
+
+  ci:image:
+    desc: Build the production web image, as CI's Image job does
+    cmds:
+      - docker build -f app/Dockerfile -t codebox-web:ci .
 
   sandbox:build:
     desc: Build the sandbox image (toolchain + pre-compiled crates) when sandbox/ changes

@@ -88,7 +88,8 @@ impl Runs {
     }
 
     /// The run's events with their stream sequence numbers, from the start or from just after
-    /// `after`, ending with the final event. A follower that connects late misses nothing.
+    /// `after`, so a follower that connects late misses nothing. The stream doesn't end on its own:
+    /// stop reading after the final event (`RunEvent::is_final`).
     pub async fn follow(
         &self,
         run: &RunId,
@@ -111,21 +112,11 @@ impl Runs {
             .messages()
             .await?;
 
-        let events = messages.map(|message| {
+        Ok(messages.map(|message| {
             let message = message.map_err(|error| error.to_string())?;
             let sequence = message.info().map_err(|error| error.to_string())?.stream_sequence;
             let event: RunEvent = serde_json::from_slice(&message.payload).map_err(|error| error.to_string())?;
             Ok((sequence, event))
-        });
-        // Stop after the final event; an error ends the stream too.
-        let mut done = false;
-        Ok(events.take_while(move |item| {
-            let keep = !done;
-            done = match item {
-                Ok((_, event)) => event.is_final(),
-                Err(_) => true,
-            };
-            std::future::ready(keep)
         }))
     }
 
