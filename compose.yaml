@@ -30,6 +30,8 @@ services:
       RUNNER_TOKEN: ${RUNNER_TOKEN:-dev-runner-token}
       # gVisor (runsc) is Linux-only; Docker Desktop runs jobs with the default runtime.
       RUNNER_RUNTIME: ${RUNNER_RUNTIME:-runc}
+      # Dev only: the runner refuses any runtime but runsc unless this is set. Never set it in production.
+      RUNNER_ALLOW_INSECURE_RUNTIME: 'true'
       SANDBOX_IMAGE: codebox-sandbox:dev
     ports:
       - 127.0.0.1:8070:8070
