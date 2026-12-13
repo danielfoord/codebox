@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_nats::jetstream;
 use codebox_protocol::nats::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
-use codebox_protocol::{Mode, RunEvent, RunId, RunJob, Stage};
+use codebox_protocol::{Channel, Mode, RunEvent, RunId, RunJob, Stage};
 use codebox_runner::worker::Worker;
 use futures::StreamExt;
 use support::{files, sandbox};
@@ -65,6 +65,7 @@ impl Client {
         let job = RunJob {
             run_id: RunId::generate(),
             mode,
+            channel: Channel::Stable,
             files: files(&[("src/main.rs", main)]),
         };
         let events = self

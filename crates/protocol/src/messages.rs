@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::{File, Mode};
+use crate::project::{Channel, File, Mode};
 
 /// A run's id: a lowercase UUID. It is unguessable, so it doubles as the capability to read the
 /// run's events, and it is safe to embed in a NATS subject.
@@ -60,6 +60,9 @@ impl fmt::Display for RunId {
 pub struct RunJob {
     pub run_id: RunId,
     pub mode: Mode,
+    /// Absent in jobs queued before channels existed, which were all stable.
+    #[serde(default)]
+    pub channel: Channel,
     pub files: Vec<File>,
 }
 
@@ -148,6 +151,7 @@ mod tests {
         let job = RunJob {
             run_id: RunId::generate(),
             mode: Mode::Test,
+            channel: Channel::Nightly,
             files: vec![File {
                 path: "src/main.rs".into(),
                 content: "fn main() {}".into(),
@@ -155,6 +159,13 @@ mod tests {
         };
         let decoded: RunJob = serde_json::from_str(&serde_json::to_string(&job).unwrap()).unwrap();
         assert_eq!(decoded, job);
+    }
+
+    #[test]
+    fn jobs_without_a_channel_build_on_stable() {
+        let job = json!({ "run_id": RunId::generate(), "mode": "run", "files": [] });
+        let decoded: RunJob = serde_json::from_value(job).unwrap();
+        assert_eq!(decoded.channel, Channel::Stable);
     }
 
     #[test]

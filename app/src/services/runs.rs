@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use async_nats::jetstream::{self, stream::Stream as JetStream};
 use codebox_protocol::nats::{JOB_MAX_AGE, JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
-use codebox_protocol::{File, InvalidProject, Mode, Project, RunEvent, RunId, RunJob};
+use codebox_protocol::{Channel, File, InvalidProject, Mode, Project, RunEvent, RunId, RunJob};
 use futures::{Stream, StreamExt};
 
 /// How long a follower waits for a run to finish: the longest it can sit in the queue, plus the
@@ -39,7 +39,7 @@ impl Runs {
 
     /// Validates the project and queues it. Its event log starts with `queued`, so a follower has
     /// something to show before a runner picks the job up.
-    pub async fn submit(&self, mode: Mode, files: Vec<File>) -> Result<RunId, SubmitError> {
+    pub async fn submit(&self, mode: Mode, channel: Channel, files: Vec<File>) -> Result<RunId, SubmitError> {
         Project::validate(files.clone())?;
         let run_id = RunId::generate();
         self.publish_event(&run_id, &RunEvent::Queued).await?;
@@ -47,6 +47,7 @@ impl Runs {
         let job = RunJob {
             run_id: run_id.clone(),
             mode,
+            channel,
             files,
         };
         let mut headers = async_nats::HeaderMap::new();

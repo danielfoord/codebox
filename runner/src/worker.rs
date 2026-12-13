@@ -127,7 +127,8 @@ impl JobContext {
                 return;
             }
         };
-        let span = tracing::info_span!("job", run = %job.run_id, mode = ?job.mode);
+        let span =
+            tracing::info_span!("job", run = %job.run_id, mode = ?job.mode, channel = ?job.channel);
         async move {
             tracing::info!("started");
             let (events, publishing) = self.publisher(&job.run_id);
@@ -136,7 +137,7 @@ impl JobContext {
             let last = match Project::validate(job.files) {
                 Err(invalid) => RunEvent::Failed { message: invalid.to_string() },
                 Ok(project) => {
-                    let mut running = std::pin::pin!(run_job(&self.sandbox, &project, job.mode, events.clone(), cancel));
+                    let mut running = std::pin::pin!(run_job(&self.sandbox, &project, job.mode, job.channel, events.clone(), cancel));
                     // Tell NATS the job is still being worked on, so a long build isn't redelivered to another runner.
                     let mut progress = tokio::time::interval(JOB_ACK_WAIT / 3);
                     progress.tick().await;

@@ -6,4 +6,4 @@ pub mod nats;
 pub mod project;
 
 pub use messages::{OutputStream, RunEvent, RunId, RunJob, Stage};
-pub use project::{File, InvalidProject, Mode, Project};
+pub use project::{Channel, File, InvalidProject, Mode, Project};

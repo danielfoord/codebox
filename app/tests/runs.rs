@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_nats::jetstream;
 use codebox_protocol::nats::{cancel_subject, ensure_streams, events_subject};
-use codebox_protocol::{Mode, OutputStream, RunEvent, RunId, RunJob, Stage};
+use codebox_protocol::{Channel, Mode, OutputStream, RunEvent, RunId, RunJob, Stage};
 use futures::StreamExt;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -112,8 +112,23 @@ async fn queues_a_valid_project_as_a_job(app: Application) {
 
     let job = runner.take_job(&run).await;
     assert_eq!(job.mode, Mode::Run);
+    assert_eq!(job.channel, Channel::Stable);
     assert_eq!(job.files.len(), 3);
     assert_eq!(job.files[0].path, "src/main.rs");
+}
+
+#[laravel::test]
+async fn queues_nightly_runs_on_nightly(app: Application) {
+    let runner = FakeRunner::connect().await;
+    let response = app
+        .post("/runs")
+        .json(json!({ "mode": "build", "channel": "nightly", "files": starter() }))
+        .await;
+    response.assert_status(202);
+    let run: RunId = response.json()["run_id"].as_str().unwrap().parse().unwrap();
+
+    let job = runner.take_job(&run).await;
+    assert_eq!(job.channel, Channel::Nightly);
 }
 
 #[laravel::test]
@@ -183,6 +198,10 @@ async fn rejects_malformed_requests(app: Application) {
         .await
         .assert_status(422);
     app.post("/runs").json(json!({ "files": [] })).await.assert_status(422);
+    app.post("/runs")
+        .json(json!({ "mode": "run", "channel": "beta", "files": starter() }))
+        .await
+        .assert_status(422);
 }
 
 #[laravel::test]

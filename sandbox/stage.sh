@@ -3,6 +3,21 @@
 # `docker exec`, so each stage gets its own output, exit code and time limit (enforced by the runner).
 set -eu
 
+# The job's channel comes from the container's environment (the runner sets it at `docker run`). Nightly
+# builds with the image's pinned nightly into its own warm target directory; see the Dockerfile.
+target=target
+case "${SANDBOX_CHANNEL:-stable}" in
+    stable) ;;
+    nightly)
+        export RUSTUP_TOOLCHAIN="$NIGHTLY_TOOLCHAIN" CARGO_TARGET_DIR=target/nightly
+        target=target/nightly
+        ;;
+    *)
+        echo "unknown channel: $SANDBOX_CHANNEL" >&2
+        exit 2
+        ;;
+esac
+
 case "${1:?usage: sandbox-stage extract|build|run|test-build|test|clippy|format|export}" in
     extract)
         # Reads the project's src/ directory as a tar stream on stdin.
@@ -13,7 +28,7 @@ case "${1:?usage: sandbox-stage extract|build|run|test-build|test|clippy|format|
         exec tar -x -m -f - -C src --no-same-owner
         ;;
     build) exec cargo build --offline --quiet ;;
-    run) exec ./target/debug/playground ;;
+    run) exec "./$target/debug/playground" ;;
     test-build) exec cargo test --offline --quiet --no-run ;;
     test) exec cargo test --offline --quiet ;;
     clippy) exec cargo clippy --offline --quiet ;;

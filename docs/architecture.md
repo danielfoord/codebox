@@ -72,9 +72,9 @@ sequenceDiagram
     participant R as runner
     participant C as job container (gVisor)
 
-    B->>W: POST /runs {mode, files}
+    B->>W: POST /runs {mode, channel, files}
     W->>W: validate (codebox-protocol)
-    W->>N: publish runs.jobs {run_id, mode, files}
+    W->>N: publish runs.jobs {run_id, mode, channel, files}
     N-->>W: ack (queued)
     W-->>B: 202 {run_id}
     B->>W: GET /runs/{id}/events (EventSource)
@@ -153,8 +153,9 @@ Defined once in `crates/protocol` and used by both web and runner. All are JSON.
 
 ```jsonc
 // runs.jobs
-{ "run_id": "6f1c…", "mode": "run", "files": [{ "path": "src/main.rs", "content": "fn main() {}" }] }
+{ "run_id": "6f1c…", "mode": "run", "channel": "stable", "files": [{ "path": "src/main.rs", "content": "fn main() {}" }] }
 // mode: run | build | test | clippy | format
+// channel: stable (the default when absent) | nightly
 
 // runs.{id}.events: one of
 { "type": "queued" }                                     // published by web
@@ -167,6 +168,8 @@ Defined once in `crates/protocol` and used by both web and runner. All are JSON.
 ```
 
 Format mode runs `cargo fmt` in the sandbox, then reads `src/` back as a tar stream (capped at 1 MiB) and sends only the files rustfmt changed. The editor applies them only to files that haven't been edited since the request, as a single undoable edit.
+
+The channel picks the toolchain. The sandbox image holds both the pinned stable and a pinned, dated nightly (`NIGHTLY_TOOLCHAIN` in `sandbox/Dockerfile`), each with its own pre-built `target/` directory, because cargo rebuilds every dependency when the compiler changes. The runner starts the job container with `SANDBOX_CHANNEL`, and `sandbox-stage` turns it into `RUSTUP_TOOLCHAIN` and `CARGO_TARGET_DIR`. A single image was measured against a separate nightly image: they come to about the same size (2.8 GB, against 1.85 GB for stable alone), and one image keeps the runner, CI and deploys simple. Warm builds take the same time on either channel. Upgrade nightly like stable: on purpose, by changing the date.
 
 Output is batched (flushed every ~50 ms or 4 KiB) to keep the message count down, and each stream is capped at 64 KiB; the rest is drained and dropped, and `truncated` is set.
 
