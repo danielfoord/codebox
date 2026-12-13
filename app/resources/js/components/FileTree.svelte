@@ -131,7 +131,7 @@
                     >
                     <span class="truncate">{node.name}</span>
                     {#if workspace.isDirty(node.path)}
-                        <span class="size-[7px] shrink-0 rounded-full bg-ember" aria-hidden="true"></span><span class="sr-only">(unsaved)</span>
+                        <span class="size-[7px] shrink-0 rounded-full bg-ember" aria-hidden="true"></span><span class="sr-only">{' (unsaved)'}</span>
                     {/if}
                 </button>
                 {#if !REQUIRED_FILES.includes(node.path)}

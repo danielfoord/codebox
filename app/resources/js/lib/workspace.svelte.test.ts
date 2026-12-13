@@ -1,25 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { MAX_FILES, validatePath, Workspace, type ProjectFile } from './workspace.svelte';
-
-const starter: ProjectFile[] = [
-    { path: 'src/main.rs', content: 'fn main() {}\n' },
-    { path: 'Cargo.toml', content: '[package]\n' },
-];
-
-function memoryStorage(): Storage {
-    const items = new Map<string, string>();
-    return {
-        get length() {
-            return items.size;
-        },
-        clear: () => items.clear(),
-        getItem: (key) => items.get(key) ?? null,
-        key: (index) => [...items.keys()][index] ?? null,
-        removeItem: (key) => void items.delete(key),
-        setItem: (key, value) => void items.set(key, value),
-    };
-}
+import { memoryStorage, starter } from '../testing/fixtures';
+import { MAX_FILES, validatePath, Workspace } from './workspace.svelte';
 
 describe('validatePath', () => {
     it('accepts nested Rust modules under src/', () => {
