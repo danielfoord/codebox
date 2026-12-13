@@ -40,6 +40,19 @@ export class Workspace {
     tabs = $state<string[]>([]);
     active = $state<string | null>(null);
 
+    readonly paths = $derived(this.files.map((file) => file.path));
+
+    /** The project's size as the server counts it: UTF-8 bytes of every file's content. */
+    readonly bytes = $derived.by(() => {
+        const encoder = new TextEncoder();
+        return this.files.reduce((total, file) => total + encoder.encode(file.content).length, 0);
+    });
+
+    readonly hasChanges = $derived.by(() => {
+        if (this.files.length !== this.#baseline.size) return true;
+        return this.files.some((file) => this.#baseline.get(file.path) !== file.content);
+    });
+
     readonly #baseline: ReadonlyMap<string, string>;
     readonly #storageKey: string;
     readonly #storage: Storage | undefined;
@@ -61,21 +74,6 @@ export class Workspace {
         } else {
             this.#reset(files);
         }
-    }
-
-    get paths(): string[] {
-        return this.files.map((file) => file.path);
-    }
-
-    /** The project's size as the server counts it: UTF-8 bytes of every file's content. */
-    get bytes(): number {
-        const encoder = new TextEncoder();
-        return this.files.reduce((total, file) => total + encoder.encode(file.content).length, 0);
-    }
-
-    get hasChanges(): boolean {
-        if (this.files.length !== this.#baseline.size) return true;
-        return this.files.some((file) => this.#baseline.get(file.path) !== file.content);
     }
 
     has(path: string): boolean {

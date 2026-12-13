@@ -158,3 +158,16 @@ test('shows a not found page', async ({ page }) => {
     await page.getByRole('link', { name: 'Start a new project' }).click();
     await expect(page.locator('.monaco-editor .view-lines')).toContainText('mod greeting;');
 });
+
+test('keeps the page working when the editor’s code won’t load, and loads it on Try again', async ({ page }) => {
+    // The lazily loaded Monaco module: built, or served by Vite in development.
+    const monaco = /\/(assets\/monaco-[\w-]+\.js|resources\/js\/lib\/monaco\.ts)(\?.*)?$/;
+    await page.route(monaco, (route) => route.abort());
+    await page.goto('/');
+    await expect(page.getByRole('alert')).toContainText('The editor stopped working');
+    await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+
+    await page.unroute(monaco);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.locator('.monaco-editor .view-lines')).toContainText('mod greeting;');
+});

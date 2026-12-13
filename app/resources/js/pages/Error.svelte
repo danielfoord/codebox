@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { buttonClass } from '../components/Button.svelte';
     import Logo from '../components/Logo.svelte';
     import ThemeToggle from '../components/ThemeToggle.svelte';
 
@@ -43,11 +44,7 @@
             <p class="font-mono text-sm font-medium text-accent">{error.status}</p>
             <h1 class="mt-2 font-display text-[28px] leading-tight font-semibold tracking-[-0.02em] text-fg">{title}</h1>
             <p class="mt-3 leading-relaxed text-muted">{body}</p>
-            <a
-                href="/"
-                class="mt-6 inline-flex h-10 items-center rounded-lg bg-ember-deep px-4 text-sm font-semibold text-white hover:bg-orange-600"
-                >Start a new project</a
-            >
+            <a href="/" class={buttonClass('primary', 'touch', 'mt-6 hover:bg-orange-600')}>Start a new project</a>
         </div>
     </main>
 </div>

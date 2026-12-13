@@ -1,4 +1,5 @@
 <script lang="ts">
+    import Button from './Button.svelte';
     import { explain, OUTPUT_LIMIT_KIB } from '../lib/failures';
     import { Transcript, type LineKind } from '../lib/output';
     import { describe, tone, type RunState, type Tone } from '../lib/run.svelte';
@@ -85,11 +86,7 @@
                     </p>
                 {/if}
                 {#if card.retry}
-                    <button
-                        type="button"
-                        class="mt-1 h-11 rounded-[10px] border border-line-strong bg-raised px-4 font-medium text-fg-soft hover:bg-hover md:h-[34px] md:rounded-lg md:px-3"
-                        onclick={onretry}>Try again</button
-                    >
+                    <Button size="touch" class="mt-1" onclick={onretry}>Try again</Button>
                 {/if}
             </div>
         {/if}

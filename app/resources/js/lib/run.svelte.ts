@@ -248,7 +248,8 @@ async function post(url: string, body?: NewRun): Promise<Response> {
 
 /** One run at a time: queues it, follows its events, and can stop it. */
 export class RunSession {
-    state = $state<RunState>(idle);
+    // Raw: `reduce` returns a new state for every event and never mutates one, so there's nothing to proxy.
+    state = $state.raw<RunState>(idle);
 
     #id: string | null = null;
     #source: EventSource | null = null;

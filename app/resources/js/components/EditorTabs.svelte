@@ -32,7 +32,7 @@
                 title={path}
                 onclick={() => workspace.open(path)}
                 onauxclick={(event) => !everyFile && event.button === 1 && workspace.close(path)}
-                >{path.split('/').pop()}{#if dirty}<span class="sr-only"> (unsaved)</span>{/if}</button
+                >{path.split('/').pop()}{#if dirty}<span class="sr-only">{' (unsaved)'}</span>{/if}</button
             >
             {#if everyFile}
                 {#if dirty}<span class="size-[7px] rounded-full bg-ember" aria-hidden="true"></span>{/if}

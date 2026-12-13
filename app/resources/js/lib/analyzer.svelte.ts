@@ -1,3 +1,5 @@
+import { untrack } from 'svelte';
+
 import {
     Connection,
     isAnalyzed,
@@ -63,6 +65,12 @@ interface Sent {
     text: string;
 }
 
+/** The project as rust-analyzer sees it: its Rust sources, and the crates `Cargo.toml` lists. */
+interface Project {
+    files: ProjectFile[];
+    dependencies: string[];
+}
+
 /**
  * The editor's rust-analyzer, in a Web Worker of this tab. It starts on the first sign of activity (focus or an
  * edit), keeps rust-analyzer's view of the project in step with the workspace, reloads it when the project's
@@ -92,11 +100,26 @@ export class AnalyzerSession {
     #reloadTimer: ReturnType<typeof setTimeout> | null = null;
     #crashes = 0;
     #retries = 0;
+    readonly #unfollow: () => void;
 
     constructor(files: () => ProjectFile[], workerFactory: WorkerFactory = browserWorker, isSupported = supported) {
         this.#files = files;
         this.#workerFactory = workerFactory;
         this.#supported = isSupported;
+        // Follows the project by itself: every edit, new file and deletion reaches rust-analyzer, and a changed
+        // Cargo.toml reloads it. A root effect, so it lives as long as the session, wherever that's made.
+        this.#unfollow = $effect.root(() => {
+            $effect(() => {
+                const project = this.#read();
+                untrack(() => this.#send(project));
+            });
+        });
+    }
+
+    /** Stops rust-analyzer for good, and stops following the project. */
+    dispose(): void {
+        this.stop();
+        this.#unfollow();
     }
 
     /** Starts rust-analyzer unless it's running, about to retry, or waiting for the person. */
@@ -121,19 +144,24 @@ export class AnalyzerSession {
     /** Sends a request once rust-analyzer can take one, with the project up to date; otherwise `null`. */
     async request<T>(name: string, params: object, signal?: AbortSignal): Promise<T | null> {
         if (!this.#connection || !this.#initialized) return null;
-        this.sync();
+        // The effect sends edits after the current task; a request has to see the one just typed.
+        this.#send(this.#read());
         return this.#connection.request<T>(name, params, signal).catch(() => null);
     }
 
-    /** Tells rust-analyzer about every file created, changed or deleted since it last heard. */
-    sync(): void {
-        // Read every file first, before the early return: an effect that calls this before rust-analyzer is up
-        // must still depend on the files, or it never runs again and edits stop reaching rust-analyzer.
+    #read(): Project {
         const all = this.#files();
-        const files = all
-            .filter((file) => isAnalyzed(file.path))
-            .map((file) => ({ path: file.path, content: file.content }));
-        this.#dependencies = dependencyNames(all.find((file) => file.path === MANIFEST)?.content ?? '');
+        return {
+            files: all
+                .filter((file) => isAnalyzed(file.path))
+                .map((file) => ({ path: file.path, content: file.content })),
+            dependencies: dependencyNames(all.find((file) => file.path === MANIFEST)?.content ?? ''),
+        };
+    }
+
+    /** Tells rust-analyzer about every file created, changed or deleted since it last heard. */
+    #send({ files, dependencies }: Project): void {
+        this.#dependencies = dependencies;
         const connection = this.#connection;
         if (!connection) return;
         if (this.#dependencies.join() !== this.#loaded) this.#scheduleReload();
@@ -197,7 +225,7 @@ export class AnalyzerSession {
         };
         worker.onerror = () => this.#ended(worker, 'crashed');
 
-        this.sync();
+        this.#send(this.#read());
         this.#loaded = this.#dependencies.join();
         worker.postMessage({ kind: 'start', dependencies: this.#dependencies });
         // The worker holds it until rust-analyzer has loaded.
@@ -207,7 +235,7 @@ export class AnalyzerSession {
                 if (this.#connection !== connection) return;
                 this.#initialized = true;
                 this.#updatePhase();
-                this.sync();
+                this.#send(this.#read());
             })
             .catch(() => {});
     }

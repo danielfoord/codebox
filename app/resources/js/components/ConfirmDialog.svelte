@@ -1,4 +1,6 @@
 <script lang="ts">
+    import Button from './Button.svelte';
+
     interface Props {
         title: string;
         message: string;
@@ -32,15 +34,7 @@
     <h2 id="{id}-title" class="font-display text-lg font-semibold text-fg">{title}</h2>
     <p class="mt-2 leading-relaxed text-muted">{message}</p>
     <div class="mt-6 flex justify-end gap-2">
-        <button
-            type="button"
-            class="h-11 rounded-[10px] border border-line-strong bg-raised px-4 font-medium text-fg-soft hover:bg-hover md:h-[34px] md:rounded-lg md:px-3"
-            onclick={() => dialog?.close()}>Cancel</button
-        >
-        <button
-            type="button"
-            class="h-11 rounded-[10px] bg-red-700 px-4 font-semibold text-white hover:bg-red-600 md:h-[34px] md:rounded-lg md:px-3.5"
-            onclick={confirm}>{action}</button
-        >
+        <Button size="touch" onclick={() => dialog?.close()}>Cancel</Button>
+        <Button variant="danger" size="touch" onclick={confirm}>{action}</Button>
     </div>
 </dialog>

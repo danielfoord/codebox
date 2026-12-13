@@ -19,12 +19,19 @@
     let container: HTMLDivElement;
     let monaco = $state<typeof Monaco | null>(null);
     let editor = $state<Monaco.editor.IStandaloneCodeEditor | null>(null);
+    /** Why Monaco's code didn't load (offline, say, or a deploy replaced it). */
+    let loadError = $state<Error | null>(null);
 
     // One model per file keeps undo history per tab; `synced` holds the content each model last agreed on.
     const models = new Map<string, Monaco.editor.ITextModel>();
     const synced = new Map<string, string>();
     const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState | null>();
     let shown: string | null = null;
+
+    // Thrown here, rather than in the import's promise, so the page's error boundary shows it and can retry.
+    $effect(() => {
+        if (loadError) throw loadError;
+    });
 
     $effect(() => monaco?.editor.setTheme(theme.dark ? 'codebox-dark' : 'codebox-light'));
 
@@ -78,6 +85,8 @@
             void document.fonts
                 .load("14px 'JetBrains Mono Variable'")
                 .then(() => !destroyed && monaco?.editor.remeasureFonts());
+        }, (error: Error) => {
+            if (!destroyed) loadError = error;
         });
         return () => {
             destroyed = true;

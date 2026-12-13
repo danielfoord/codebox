@@ -22,7 +22,7 @@ test('switches between code and output', async ({ page }) => {
 
 test('opens the files sheet from the menu', async ({ page }) => {
     await page.getByRole('button', { name: 'More actions' }).click();
-    await page.getByRole('button', { name: 'Files' }).click();
+    await page.getByRole('menuitem', { name: 'Files' }).click();
     const tree = page.getByRole('tree', { name: 'Project files' });
     await expect(tree.getByRole('treeitem', { name: /greeting\.rs/ })).toBeVisible();
     await page.getByRole('button', { name: 'Done' }).click();
