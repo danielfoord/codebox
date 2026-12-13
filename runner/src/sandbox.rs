@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use codebox_protocol::{Channel, Project};
 use tokio::process::{Child, Command};
+use tokio::time::Instant;
 
 /// The gVisor container runtime: the only one that isolates user code from the host kernel.
 pub const GVISOR_RUNTIME: &str = "runsc";
@@ -48,6 +49,15 @@ pub enum StartError {
     Refused { stderr: String },
 }
 
+/// The label on every container a runner starts, set to the runner's name: how it finds its own again,
+/// including those an earlier run of it left behind.
+pub const OWNER_LABEL: &str = "codebox.runner";
+
+/// How long [`Sandbox::remove_all`] waits for removals, and how often it checks. Well inside the grace
+/// period docker gives a stopping runner.
+const REMOVE_DEADLINE: Duration = Duration::from_secs(20);
+const REMOVE_RETRY: Duration = Duration::from_millis(250);
+
 const JOB_CONTAINER_PREFIX: &str = "codebox-job";
 const ANALYZER_CONTAINER_PREFIX: &str = "codebox-analyzer";
 const JOB_MEMORY: &str = "1g";
@@ -59,6 +69,9 @@ pub struct Sandbox {
     pub image: String,
     /// Container runtime: `runsc` (gVisor) in production, `runc` only where gVisor isn't available.
     pub runtime: String,
+    /// The runner's name, on its containers as [`OWNER_LABEL`]. Runners sharing a Docker daemon need
+    /// different names, or each would remove the other's containers.
+    pub owner: String,
 }
 
 impl Sandbox {
@@ -86,6 +99,36 @@ impl Sandbox {
         .await
     }
 
+    /// Removes every container this runner started and waits until they're gone, returning how many
+    /// there were. Dropping a [`Container`] removes it in the background, which a stopping runner
+    /// doesn't wait for: its processes die with it. So this runs on shutdown, and on startup for
+    /// whatever a runner killed before it could clean up left behind.
+    pub async fn remove_all(&self) -> Result<usize, CleanupError> {
+        let found = self.containers().await?.len();
+        let deadline = Instant::now() + REMOVE_DEADLINE;
+        loop {
+            let ids = self.containers().await?;
+            if ids.is_empty() {
+                return Ok(found);
+            }
+            if Instant::now() >= deadline {
+                return Err(CleanupError::Remaining(ids.len()));
+            }
+            // Fails for a container whose removal a drop already started, or that is already gone, which
+            // is the outcome wanted: the next listing is what counts.
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let _ = docker(&[&["rm", "--force"], ids.as_slice()].concat()).await;
+            tokio::time::sleep(REMOVE_RETRY).await;
+        }
+    }
+
+    /// The ids of this runner's containers, running or not.
+    async fn containers(&self) -> Result<Vec<String>, CleanupError> {
+        let filter = format!("label={OWNER_LABEL}={}", self.owner);
+        let listed = docker(&["ps", "--all", "--quiet", "--filter", &filter]).await?;
+        Ok(listed.split_whitespace().map(str::to_owned).collect())
+    }
+
     async fn launch(
         &self,
         prefix: &str,
@@ -99,6 +142,7 @@ impl Sandbox {
         let mut command = Command::new("docker");
         command
             .args(["run", "--detach", "--rm", "--name", &container.name])
+            .args(["--label", &format!("{OWNER_LABEL}={}", self.owner)])
             .args(["--runtime", &self.runtime])
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
@@ -129,6 +173,32 @@ impl Sandbox {
                 stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             })
         }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CleanupError {
+    #[error("docker could not be run")]
+    Docker(#[from] std::io::Error),
+    #[error("docker failed: {stderr}")]
+    Failed { stderr: String },
+    #[error("{0} containers were still there after removing them")]
+    Remaining(usize),
+}
+
+/// Runs a docker command to completion, returning its stdout.
+async fn docker(args: &[&str]) -> Result<String, CleanupError> {
+    let output = Command::new("docker")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(CleanupError::Failed {
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
     }
 }
 

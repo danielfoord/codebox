@@ -6,11 +6,29 @@ use codebox_protocol::{File, OutputStream, RunEvent, Stage};
 use codebox_runner::sandbox::Sandbox;
 
 /// SANDBOX_IMAGE and RUNNER_RUNTIME select the image and runtime (default: codebox-sandbox:dev, runc).
+/// Each gets an owner of its own, so a test only ever finds, kills or removes its own containers, never
+/// those of the dev runner or another test.
 pub fn sandbox() -> Sandbox {
     Sandbox {
         image: std::env::var("SANDBOX_IMAGE").unwrap_or_else(|_| "codebox-sandbox:dev".into()),
         runtime: std::env::var("RUNNER_RUNTIME").unwrap_or_else(|_| "runc".into()),
+        owner: format!("test-{}", uuid::Uuid::new_v4()),
     }
+}
+
+/// How many containers `owner` has, running or not.
+pub fn containers(owner: &str) -> usize {
+    let listed = std::process::Command::new("docker")
+        .args(["ps", "--all", "--quiet", "--filter"])
+        .arg(format!(
+            "label={}={owner}",
+            codebox_runner::sandbox::OWNER_LABEL
+        ))
+        .output()
+        .expect("docker runs");
+    String::from_utf8_lossy(&listed.stdout)
+        .split_whitespace()
+        .count()
 }
 
 pub fn files(files: &[(&str, &str)]) -> Vec<File> {
