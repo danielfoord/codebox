@@ -1,10 +1,7 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# rust-analyzer's files (public/analyzer/) are named by their content, so they never change: browsers keep
-	# them, and a visitor downloads them once. manifest.json, which names the current ones, is revalidated.
-	@analyzer path_regexp ^/analyzer/.+-[0-9a-f]{16}\.(js|wasm|json)$
-	header @analyzer Cache-Control "public, max-age=31536000, immutable"
-
+	# The app sends rust-analyzer's files already compressed (with Content-Encoding), which encode passes
+	# through, along with their Cache-Control: see app/src/http/handlers/analyzer_files.rs.
 	reverse_proxy web:8000
 }
