@@ -140,9 +140,13 @@ export class AnalyzerSession {
 
     /** Tells rust-analyzer about every file created, changed or deleted since it last heard. */
     sync(): void {
+        // Read every file first, before the early return: an effect that calls this before the session is
+        // up must still depend on the files, or it never runs again and edits stop reaching rust-analyzer.
+        const files = this.#files()
+            .filter((file) => isAnalyzed(file.path))
+            .map((file) => ({ path: file.path, content: file.content }));
         const connection = this.#connection;
         if (!connection || !this.#initialized) return;
-        const files = this.#files().filter((file) => isAnalyzed(file.path));
         for (const file of files) {
             const sent = this.#sent.get(file.path);
             const textDocument = { uri: serverUri(file.path) };
@@ -181,9 +185,14 @@ export class AnalyzerSession {
             this.#indexed = status.quiescent;
             this.#updatePhase();
         });
-        connection.on<PublishDiagnosticsParams>(method.publishDiagnostics, ({ uri, diagnostics }) => {
+        connection.on<PublishDiagnosticsParams>(method.publishDiagnostics, ({ uri, version, diagnostics }) => {
             const path = projectPath(uri);
-            if (path) this.ondiagnostics?.(path, diagnostics);
+            if (!path) return;
+            // Diagnostics for text that has since changed would mark the wrong places; rust-analyzer sends
+            // fresh ones for the newer version.
+            const sent = this.#sent.get(path);
+            if (version !== undefined && sent && version < sent.version) return;
+            this.ondiagnostics?.(path, diagnostics);
         });
         socket.onmessage = (event) => connection.receive(event.data);
         socket.onclose = (event) => this.#ended(socket, closeReason(event.code, event.reason));
