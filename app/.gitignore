@@ -18,3 +18,5 @@
 /storage/framework/sessions/
 /target
 Thumbs.db
+/playwright-report
+/test-results

@@ -30,6 +30,7 @@ Other tasks (`task --list` shows all):
 |---|---|
 | `task ci` | Exactly what CI runs, with `CI=true`. Run before pushing. |
 | `task test` | Unit tests (app, protocol, runner) |
+| `task e2e` | End-to-end tests in Google Chrome against the whole stack (`app/e2e/`); reuses a running `task dev` |
 | `task fix` | Auto-format Rust and frontend code |
 | `task migrate` | Run pending migrations |
 | `task infra:up` / `task db:down` | Start / stop local infra containers: Postgres, NATS (data is kept in a volume) |

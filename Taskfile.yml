@@ -26,6 +26,17 @@ tasks:
       - defer: docker compose stop
       - mprocs
 
+  e2e:
+    desc: 'End-to-end browser tests (Playwright, in Google Chrome) against the whole stack. Reuses a running `task dev` unless CI is set.'
+    deps: [sandbox:build, infra:up]
+    cmds:
+      - task: env
+      - task: deps
+      - task: migrate
+      - docker compose up -d --build --wait runner
+      - cd app && npm run build
+      - cd app && npx playwright test
+
   migrate:
     desc: Run pending migrations
     deps: [infra:up]
@@ -51,6 +62,7 @@ tasks:
       - task: ci:app
       - task: ci:runner
       - task: ci:image
+      - task: e2e
 
   ci:app:
     deps: [infra:up]
