@@ -14,3 +14,13 @@ async fn a_new_project_opens_in_the_editor(app: Application) {
             "content": "[package]\nname = \"playground\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n",
         }));
 }
+
+#[laravel::test]
+async fn unknown_pages_render_the_error_page(app: Application) {
+    app.get("/no-such-page")
+        .await
+        .assert_not_found()
+        .assert_inertia()
+        .component("Error")
+        .equals("error.status", 404);
+}
