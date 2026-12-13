@@ -49,10 +49,10 @@
 
 <div class="flex h-full flex-col px-2 pt-3 text-sm">
     <div class="flex items-center justify-between px-2 pb-2">
-        <span class="text-[11px] font-semibold tracking-[0.08em] text-zinc-400">EXPLORER</span>
+        <span class="text-[11px] font-semibold tracking-[0.08em] text-muted">EXPLORER</span>
         <button
             type="button"
-            class="grid size-7 place-items-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            class="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-fg"
             title="New file"
             aria-label="New file"
             onclick={startCreate}><Icon name="plus" size={14} /></button
@@ -62,7 +62,7 @@
     {#if editing}
         <form class="px-1 pb-2" onsubmit={commit}>
             <input
-                class="h-9 w-full rounded-lg border border-ember bg-ink px-2.5 font-mono text-[13px] text-zinc-50 outline-3 outline-ember/25"
+                class="h-9 w-full rounded-lg border border-ember bg-surface px-2.5 font-mono text-[13px] text-fg outline-3 outline-ember/25"
                 aria-label={editing.from ? `Rename ${editing.from}` : 'New file path'}
                 bind:value={editing.value}
                 onkeydown={(event) => event.key === 'Escape' && cancel()}
@@ -71,14 +71,14 @@
         </form>
     {/if}
     {#if error}
-        <p class="px-2 pb-2 text-[13px] text-red-300" role="alert">{error}</p>
+        <p class="px-2 pb-2 text-[13px] text-danger" role="alert">{error}</p>
     {/if}
 
     <ul class="min-h-0 flex-1 overflow-y-auto pb-2" role="tree" aria-label="Project files">
         {@render nodes(tree, 0)}
     </ul>
 
-    <p class="border-t border-zinc-800 px-2 py-3 text-xs text-zinc-400">
+    <p class="border-t border-line px-2 py-3 text-xs text-muted">
         {workspace.paths.length} of {MAX_FILES} files · {size}
     </p>
 </div>
@@ -87,8 +87,8 @@
     {#each list as node (node.path)}
         {#if node.children}
             <li role="treeitem" aria-expanded="true" aria-selected="false">
-                <div class="flex items-center gap-1.5 py-1 text-zinc-300" style:padding-left="{depth * 12 + 6}px">
-                    <span class="text-zinc-400"><Icon name="chevron" size={12} /></span>{node.name}
+                <div class="flex items-center gap-1.5 py-1 text-fg-soft" style:padding-left="{depth * 12 + 6}px">
+                    <span class="text-muted"><Icon name="chevron" size={12} /></span>{node.name}
                 </div>
                 <ul role="group">{@render nodes(node.children, depth + 1)}</ul>
             </li>
@@ -99,7 +99,7 @@
                 aria-selected={active}
                 class={[
                     'group flex items-center rounded-md pr-1',
-                    active ? 'bg-zinc-800 text-zinc-50' : 'text-zinc-300 hover:bg-zinc-900',
+                    active ? 'bg-hover text-fg' : 'text-fg-soft hover:bg-subtle',
                 ]}
             >
                 <button
@@ -113,7 +113,7 @@
                     <span
                         class={[
                             'w-6 shrink-0 font-mono text-[10px] font-medium',
-                            extension(node.path) === 'rs' ? 'text-orange-400' : 'text-zinc-400',
+                            extension(node.path) === 'rs' ? 'text-accent' : 'text-muted',
                         ]}>{extension(node.path)}</span
                     >
                     <span class="truncate">{node.name}</span>
@@ -122,16 +122,16 @@
                     {/if}
                 </button>
                 {#if !REQUIRED_FILES.includes(node.path)}
-                    <span class="hidden text-zinc-400 group-hover:flex group-focus-within:flex">
+                    <span class="hidden text-muted group-hover:flex group-focus-within:flex">
                         <button
                             type="button"
-                            class="grid size-6 place-items-center rounded hover:bg-zinc-700 hover:text-zinc-100"
+                            class="grid size-6 place-items-center rounded hover:bg-line-strong hover:text-fg"
                             aria-label="Rename {node.path}"
                             onclick={() => startRename(node.path)}><Icon name="rename" size={12} /></button
                         >
                         <button
                             type="button"
-                            class="grid size-6 place-items-center rounded hover:bg-zinc-700 hover:text-red-300"
+                            class="grid size-6 place-items-center rounded hover:bg-line-strong hover:text-danger"
                             aria-label="Delete {node.path}"
                             onclick={() => remove(node.path)}><Icon name="trash" size={12} /></button
                         >

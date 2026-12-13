@@ -13,14 +13,14 @@
     const paths = $derived(everyFile ? workspace.paths : workspace.tabs);
 </script>
 
-<div class="flex h-[38px] shrink-0 overflow-x-auto border-b border-zinc-800 bg-panel" role="tablist">
+<div class="flex h-[38px] shrink-0 overflow-x-auto border-b border-line bg-panel" role="tablist">
     {#each paths as path (path)}
         {@const active = workspace.active === path}
         {@const dirty = workspace.isDirty(path)}
         <div
             class={[
-                'group flex items-center gap-2 border-r border-zinc-800 pr-2 pl-4 text-sm whitespace-nowrap',
-                active ? 'bg-ink text-zinc-50 shadow-[inset_0_2px_0_var(--color-ember)]' : 'text-zinc-400 hover:text-zinc-100',
+                'group flex items-center gap-2 border-r border-line pr-2 pl-4 text-sm whitespace-nowrap',
+                active ? 'bg-surface text-fg shadow-[inset_0_2px_0_var(--color-ember)]' : 'text-muted hover:text-fg',
                 everyFile && 'pr-4',
             ]}
         >
@@ -39,7 +39,7 @@
             {:else}
                 <button
                     type="button"
-                    class="grid size-6 place-items-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    class="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-fg"
                     aria-label="Close {path}"
                     onclick={() => workspace.close(path)}
                 >

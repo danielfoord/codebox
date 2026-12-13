@@ -5,6 +5,7 @@
     import FileTree from '../components/FileTree.svelte';
     import Icon from '../components/Icon.svelte';
     import Logo from '../components/Logo.svelte';
+    import ThemeToggle from '../components/ThemeToggle.svelte';
     import MonacoEditor from '../components/MonacoEditor.svelte';
     import OutputPanel from '../components/OutputPanel.svelte';
     import Splitter from '../components/Splitter.svelte';
@@ -85,7 +86,7 @@
         'flex items-center gap-2 rounded-lg font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
     const primary = `${control} bg-ember-deep px-3.5 font-semibold text-white hover:bg-orange-600`;
     const stop = `${control} bg-red-700 px-3.5 font-semibold text-white hover:bg-red-600`;
-    const secondary = `${control} border border-zinc-700 bg-zinc-900 px-3 text-zinc-200 enabled:hover:bg-zinc-800`;
+    const secondary = `${control} border border-line-strong bg-raised px-3 text-fg-soft enabled:hover:bg-hover`;
 </script>
 
 <svelte:head>
@@ -94,8 +95,8 @@
 
 <svelte:window onpagehide={() => workspace.persist()} {onkeydowncapture} />
 
-<div class="flex h-dvh flex-col bg-ink text-sm text-zinc-200">
-    <header class="flex h-[60px] shrink-0 items-center gap-3 border-b border-zinc-800 pr-3 pl-4 md:h-[52px] md:pr-4">
+<div class="flex h-dvh flex-col bg-surface text-sm text-fg-soft">
+    <header class="flex h-[60px] shrink-0 items-center gap-3 border-b border-line pr-3 pl-4 md:h-[52px] md:pr-4">
         <a href="/" class="rounded-md" aria-label="Codebox home"><Logo size={phone.current ? 28 : 26} /></a>
 
         <div class="flex items-center gap-2 max-md:ml-auto md:ml-4">
@@ -126,17 +127,19 @@
             >
         </div>
 
+        <ThemeToggle class="size-11 md:hidden" />
         <div class="ml-auto flex items-center gap-2 max-md:hidden">
-            <span class="mr-1.5 text-[13px] text-zinc-400">{saveLabel}</span>
+            <span class="mr-1.5 text-[13px] text-muted">{saveLabel}</span>
+            <ThemeToggle class="size-[34px]" />
             {#if workspace.hasChanges}
-                <button type="button" class="{control} h-[34px] px-3 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50" onclick={reset}>
+                <button type="button" class="{control} h-[34px] px-3 text-fg-soft hover:bg-hover hover:text-fg" onclick={reset}>
                     Reset
                 </button>
             {/if}
-            <button type="button" class="{control} h-[34px] border border-zinc-700 px-3 text-zinc-200" disabled title="Coming soon">
+            <button type="button" class="{control} h-[34px] border border-line-strong px-3 text-fg-soft" disabled title="Coming soon">
                 <Icon name="fork" size={14} />Fork
             </button>
-            <button type="button" class="{control} h-[34px] bg-zinc-50 px-3.5 font-semibold text-ink" disabled title="Coming soon">
+            <button type="button" class="{control} h-[34px] bg-inverse px-3.5 font-semibold text-on-inverse" disabled title="Coming soon">
                 <Icon name="share" size={14} />Share
             </button>
         </div>
@@ -156,7 +159,7 @@
                 <div class="min-h-0 flex-1">
                     <MonacoEditor {workspace} bind:cursor />
                 </div>
-                <div class="flex shrink-0 gap-2 overflow-x-auto border-t border-zinc-800 px-3 py-2.5 md:hidden">
+                <div class="flex shrink-0 gap-2 overflow-x-auto border-t border-line px-3 py-2.5 md:hidden">
                     {@render channelPicker('h-11', '')}
                     {#each tools as tool (tool.mode)}
                         <button type="button" class="{secondary} h-11 shrink-0 px-3.5" disabled={run.busy} onclick={() => start(tool.mode)}
@@ -186,17 +189,17 @@
         </main>
     </div>
 
-    <footer class="flex h-7 shrink-0 items-center gap-5 border-t border-zinc-800 bg-panel px-4 text-xs text-zinc-400 max-md:hidden">
+    <footer class="flex h-7 shrink-0 items-center gap-5 border-t border-line bg-panel px-4 text-xs text-muted max-md:hidden">
         <span>Rust {channel}{#if edition}{` · edition ${edition}`}{/if}</span>
         <span class="ml-auto">Sandboxed · no network</span>
         <span class="tabular-nums">Ln {cursor.line}, Col {cursor.column}</span>
     </footer>
 
-    <nav aria-label="View" class="grid h-16 shrink-0 grid-cols-2 border-t border-zinc-800 bg-panel md:hidden">
+    <nav aria-label="View" class="grid h-16 shrink-0 grid-cols-2 border-t border-line bg-panel md:hidden">
         {#each [{ id: 'code', label: 'Code', icon: 'code' }, { id: 'output', label: 'Output', icon: 'terminal' }] as const as tab (tab.id)}
             <button
                 type="button"
-                class={['flex flex-col items-center justify-center gap-1 text-xs font-semibold', view === tab.id ? 'text-orange-300' : 'text-zinc-400']}
+                class={['flex flex-col items-center justify-center gap-1 text-xs font-semibold', view === tab.id ? 'text-accent' : 'text-muted']}
                 aria-pressed={view === tab.id}
                 onclick={() => (view = tab.id)}
             >
@@ -210,18 +213,18 @@
     id="more-menu"
     popover
     bind:this={moreMenu}
-    class="fixed inset-auto top-[64px] right-3 m-0 w-56 rounded-xl border border-zinc-700 bg-zinc-900 p-1.5 text-sm text-zinc-200 shadow-2xl shadow-black/60"
+    class="fixed inset-auto top-[64px] right-3 m-0 w-56 rounded-xl border border-line-strong bg-raised p-1.5 text-sm text-fg-soft shadow-2xl shadow-black/60"
 >
     <button
         type="button"
-        class="flex h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-zinc-800"
+        class="flex h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-hover"
         onclick={() => {
             moreMenu?.hidePopover();
             filesSheet?.showPopover();
         }}><Icon name="files" />Files</button
     >
     {#if workspace.hasChanges}
-        <button type="button" class="flex h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-zinc-800" onclick={reset}
+        <button type="button" class="flex h-11 w-full items-center gap-3 rounded-lg px-3 hover:bg-hover" onclick={reset}
             ><Icon name="close" />Discard changes</button
         >
     {/if}
@@ -235,12 +238,12 @@
     popover
     bind:this={filesSheet}
     aria-label="Project files"
-    class="fixed inset-x-0 top-auto bottom-0 m-0 h-[70dvh] w-full max-w-none rounded-t-2xl border-t border-zinc-700 bg-ink text-sm text-zinc-200"
+    class="fixed inset-x-0 top-auto bottom-0 m-0 h-[70dvh] w-full max-w-none rounded-t-2xl border-t border-line-strong bg-surface text-sm text-fg-soft"
 >
     <div class="flex h-full flex-col">
-        <div class="flex items-center justify-between border-b border-zinc-800 px-4 py-2">
-            <span class="text-[13px] text-zinc-400">{saveLabel}</span>
-            <button type="button" class="h-11 rounded-lg px-3 font-semibold text-orange-300" onclick={() => filesSheet?.hidePopover()}>Done</button>
+        <div class="flex items-center justify-between border-b border-line px-4 py-2">
+            <span class="text-[13px] text-muted">{saveLabel}</span>
+            <button type="button" class="h-11 rounded-lg px-3 font-semibold text-accent" onclick={() => filesSheet?.hidePopover()}>Done</button>
         </div>
         <div class="min-h-0 flex-1"><FileTree {workspace} /></div>
     </div>
@@ -258,6 +261,6 @@
             <option value="stable">Stable</option>
             <option value="nightly">Nightly</option>
         </select>
-        <span class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400"><Icon name="chevron" size={14} /></span>
+        <span class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-muted"><Icon name="chevron" size={14} /></span>
     </span>
 {/snippet}
