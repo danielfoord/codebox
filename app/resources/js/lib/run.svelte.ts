@@ -15,6 +15,44 @@ export interface Exited {
     truncated: boolean;
 }
 
+/** Why the platform couldn't finish a run: crates/protocol's `RunFailure`. */
+export type ServerFailure =
+    | 'sandbox_start'
+    | 'sandbox_crashed'
+    | 'unpack'
+    | 'format_unreadable'
+    | 'queue_full'
+    | 'queue_unavailable'
+    | 'no_report'
+    | 'invalid_job';
+
+/** Why a run failed, server or browser side. A refusal carries the server's reason when it gave one. */
+export type Failure =
+    | { reason: ServerFailure }
+    | { reason: 'unreachable' }
+    | { reason: 'refused'; detail: string | null };
+
+/** Every failure's wording for people. A `Record`, so a new reason can't ship without it. */
+const failureMessages: Record<Failure['reason'], string> = {
+    sandbox_start: 'The sandbox failed to start. Try again.',
+    sandbox_crashed: 'The sandbox failed while running your code. Try again.',
+    unpack: 'Your project couldn’t be unpacked in the sandbox. Try again.',
+    format_unreadable: 'rustfmt ran, but its output couldn’t be read back. Try again.',
+    queue_full: 'Too many runs are waiting. Try again in a moment.',
+    queue_unavailable: 'Runs are unavailable right now. Try again shortly.',
+    no_report: 'The run didn’t report back in time.',
+    invalid_job: 'The runner rejected this project. Try again.',
+    unreachable: 'Couldn’t reach the server. Check your connection and try again.',
+    refused: 'The run was refused.',
+};
+
+export function failureMessage(failure: Failure): string {
+    return (failure.reason === 'refused' && failure.detail) || failureMessages[failure.reason];
+}
+
+/** The server-sent event name a run's events arrive under: `RUN_EVENT` in app/src/http/handlers/runs.rs. */
+export const RUN_EVENT = 'run';
+
 /** Events from `GET /runs/{id}/events`, as defined in crates/protocol. */
 export type RunEvent =
     | { type: 'queued' }
@@ -22,7 +60,10 @@ export type RunEvent =
     | { type: 'output'; stream: OutputStream; data: string }
     | { type: 'formatted'; files: ProjectFile[] }
     | Exited
-    | { type: 'failed'; message: string };
+    | { type: 'failed'; reason: ServerFailure };
+
+/** A failure the browser records itself, alongside the server's events. */
+type LocalFailure = { type: 'failed' } & Failure;
 
 export interface Chunk {
     stream: OutputStream;
@@ -40,17 +81,17 @@ export interface RunState {
     /** Format mode: how many files rustfmt changed. */
     formatted: number | null;
     /** Why the run couldn't start or didn't finish (validation, queue full, platform failure). */
-    error: string | null;
+    failure: Failure | null;
 }
 
-export const idle: RunState = { phase: 'idle', mode: null, chunks: [], exit: null, formatted: null, error: null };
+export const idle: RunState = { phase: 'idle', mode: null, chunks: [], exit: null, formatted: null, failure: null };
 
-export function isFinal(event: RunEvent): boolean {
+export function isFinal(event: RunEvent | LocalFailure): boolean {
     return event.type === 'exited' || event.type === 'failed';
 }
 
 /** Applies one event to a run's state. Pure, so the panel's behaviour is unit-tested without a server. */
-export function reduce(state: RunState, event: RunEvent): RunState {
+export function reduce(state: RunState, event: RunEvent | LocalFailure): RunState {
     switch (event.type) {
         case 'queued':
             return { ...state, phase: 'queued' };
@@ -68,8 +109,10 @@ export function reduce(state: RunState, event: RunEvent): RunState {
             return { ...state, formatted: event.files.length };
         case 'exited':
             return { ...state, phase: 'finished', exit: event };
-        case 'failed':
-            return { ...state, phase: 'finished', error: event.message };
+        case 'failed': {
+            const { type: _, ...failure } = event;
+            return { ...state, phase: 'finished', failure };
+        }
     }
 }
 
@@ -138,6 +181,7 @@ interface Queued {
     run_id: string;
 }
 
+/** The body of a refused `POST /runs`: StoreError's message, from app/src/http/handlers/runs.rs. */
 interface Refusal {
     message?: string;
 }
@@ -175,18 +219,15 @@ export class RunSession {
         try {
             response = await post('/runs', run);
         } catch {
-            this.state = reduce(this.state, { type: 'failed', message: "Couldn't reach the server." });
+            this.state = reduce(this.state, { type: 'failed', reason: 'unreachable' });
             return;
         }
         if (!response.ok) {
-            const message = await response
+            const detail = await response
                 .json()
-                .then((body: Refusal) => body.message)
-                .catch(() => undefined);
-            this.state = reduce(this.state, {
-                type: 'failed',
-                message: message ?? `The run was refused (${response.status}).`,
-            });
+                .then((body: Refusal) => body.message ?? null)
+                .catch(() => null);
+            this.state = reduce(this.state, { type: 'failed', reason: 'refused', detail });
             return;
         }
 
@@ -197,7 +238,7 @@ export class RunSession {
         // server resumes where it left off.
         const source = new EventSource(`/runs/${id}/events`);
         this.#source = source;
-        source.addEventListener('run', (message: MessageEvent<string>) => {
+        source.addEventListener(RUN_EVENT, (message: MessageEvent<string>) => {
             if (this.#id !== id) return;
             const event: RunEvent = JSON.parse(message.data);
             this.state = reduce(this.state, event);

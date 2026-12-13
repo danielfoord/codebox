@@ -3,6 +3,47 @@ use std::process::Stdio;
 use codebox_protocol::{Channel, Project};
 use tokio::process::{Child, Command};
 
+/// The gVisor container runtime: the only one that isolates user code from the host kernel.
+pub const GVISOR_RUNTIME: &str = "runsc";
+
+/// The steps `sandbox-stage` runs inside a job container (sandbox/stage.sh).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Unpacks the project's `src/` from a tar stream on stdin.
+    Extract,
+    Build,
+    Run,
+    TestBuild,
+    Test,
+    Clippy,
+    Format,
+    /// Writes `src/` to stdout as a tar stream.
+    Export,
+}
+
+impl Step {
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            Step::Extract => "extract",
+            Step::Build => "build",
+            Step::Run => "run",
+            Step::TestBuild => "test-build",
+            Step::Test => "test",
+            Step::Clippy => "clippy",
+            Step::Format => "format",
+            Step::Export => "export",
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("docker could not be run")]
+    Docker(#[from] std::io::Error),
+    #[error("docker refused to start the job container: {stderr}")]
+    Refused { stderr: String },
+}
+
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub image: String,
@@ -13,7 +54,7 @@ pub struct Sandbox {
 impl Sandbox {
     /// Starts an idle job container for `channel`. Stages then run inside it with [`Container::exec`],
     /// and inherit the channel from its environment.
-    pub async fn start(&self, channel: Channel) -> std::io::Result<Container> {
+    pub async fn start(&self, channel: Channel) -> Result<Container, StartError> {
         let container = Container {
             name: format!("codebox-job-{}", uuid::Uuid::new_v4()),
         };
@@ -26,7 +67,7 @@ impl Sandbox {
             .args(["--memory", "1g", "--memory-swap", "1g", "--cpus", "1"])
             .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
             .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
-        if self.runtime == "runsc" {
+        if self.runtime == GVISOR_RUNTIME {
             // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
             // so --pids-limit doesn't bound them. Its kernel does enforce RLIMIT_NPROC, per sandbox.
             command.args(["--ulimit", "nproc=256"]);
@@ -45,9 +86,9 @@ impl Sandbox {
         } else {
             // Nothing to clean up: the container never started.
             std::mem::forget(container);
-            Err(std::io::Error::other(
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            ))
+            Err(StartError::Refused {
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            })
         }
     }
 }
@@ -58,16 +99,16 @@ pub struct Container {
 }
 
 impl Container {
-    /// Spawns `sandbox-stage <stage>` inside the container, with piped stdout and stderr, and stdin
+    /// Spawns `sandbox-stage <step>` inside the container, with piped stdout and stderr, and stdin
     /// piped too when `with_stdin`.
-    pub fn exec(&self, stage: &str, with_stdin: bool) -> std::io::Result<Child> {
+    pub fn exec(&self, step: Step, with_stdin: bool) -> std::io::Result<Child> {
         let mut command = Command::new("docker");
         command.arg("exec");
         if with_stdin {
             command.arg("--interactive");
         }
         command
-            .args([&self.name, "sandbox-stage", stage])
+            .args([&self.name, "sandbox-stage", step.as_arg()])
             .stdin(if with_stdin {
                 Stdio::piped()
             } else {

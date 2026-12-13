@@ -137,6 +137,7 @@ dependencies = [
  "futures",
  "serde_json",
  "tar",
+ "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",

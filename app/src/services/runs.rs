@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
-use async_nats::jetstream::{self, stream::Stream as JetStream};
+use async_nats::jetstream::context::PublishError;
+use async_nats::jetstream::{self, ErrorCode, stream::Stream as JetStream};
 use codebox_protocol::nats::{JOB_MAX_AGE, JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
-use codebox_protocol::{Channel, File, InvalidProject, Mode, Project, RunEvent, RunId, RunJob};
+use codebox_protocol::{Channel, File, InvalidProject, Mode, Project, RunEvent, RunFailure, RunId, RunJob};
 use futures::{Stream, StreamExt};
 
 /// How long a follower waits for a run to finish: the longest it can sit in the queue, plus the
@@ -20,21 +21,65 @@ pub struct Runs {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[error("couldn't connect to NATS at {url}")]
+pub struct ConnectError {
+    url: String,
+    #[source]
+    source: async_nats::Error,
+}
+
+/// Why a run wasn't queued. The messages are shown to the person who asked for the run.
+#[derive(Debug, thiserror::Error)]
 pub enum SubmitError {
     #[error(transparent)]
     Invalid(#[from] InvalidProject),
     #[error("Too many runs are waiting. Try again in a moment.")]
     QueueFull,
-    #[error("The run queue is unavailable: {0}")]
-    Unavailable(String),
+    #[error("Runs are unavailable right now. Try again shortly.")]
+    Unavailable(#[source] PublishError),
+}
+
+impl From<PublishError> for SubmitError {
+    fn from(error: PublishError) -> Self {
+        // The jobs stream discards new jobs when full, and JetStream refuses the publish as a failed store.
+        let full = std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<jetstream::Error>())
+            .is_some_and(|refusal| refusal.error_code() == ErrorCode::STREAM_STORE_FAILED);
+        if full {
+            SubmitError::QueueFull
+        } else {
+            SubmitError::Unavailable(error)
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("asking the runner to stop the run failed")]
+pub struct CancelError(#[source] async_nats::Error);
+
+/// Why a run's events couldn't be followed.
+#[derive(Debug, thiserror::Error)]
+pub enum FollowError {
+    #[error("subscribing to the run's events failed")]
+    Subscribe(#[source] async_nats::Error),
+    #[error("receiving a run event failed")]
+    Receive(#[source] async_nats::Error),
+    #[error("a run event could not be decoded")]
+    Decode(#[from] serde_json::Error),
 }
 
 impl Runs {
-    pub async fn connect(url: &str) -> Result<Self, async_nats::Error> {
-        let client = async_nats::connect(url).await?;
-        let js = jetstream::new(client.clone());
-        let (_jobs, events) = ensure_streams(&js).await?;
-        Ok(Self { client, js, events })
+    pub async fn connect(url: &str) -> Result<Self, ConnectError> {
+        let connected = async {
+            let client = async_nats::connect(url).await?;
+            let js = jetstream::new(client.clone());
+            let (_jobs, events) = ensure_streams(&js).await?;
+            Ok::<_, async_nats::Error>(Self { client, js, events })
+        };
+        connected.await.map_err(|source| ConnectError {
+            url: url.to_owned(),
+            source,
+        })
     }
 
     /// Validates the project and queues it. Its event log starts with `queued`, so a follower has
@@ -61,21 +106,15 @@ impl Runs {
                 .await
         };
         if let Err(error) = queued.await {
-            let failure = if error.to_string().contains("maximum messages exceeded") {
-                SubmitError::QueueFull
+            let error = SubmitError::from(error);
+            let reason = if matches!(error, SubmitError::QueueFull) {
+                RunFailure::QueueFull
             } else {
-                SubmitError::Unavailable(error.to_string())
+                RunFailure::QueueUnavailable
             };
             // Anyone already following the run learns it won't start.
-            let _ = self
-                .publish_event(
-                    &run_id,
-                    &RunEvent::Failed {
-                        message: failure.to_string(),
-                    },
-                )
-                .await;
-            return Err(failure);
+            let _ = self.publish_event(&run_id, &RunEvent::Failed { reason }).await;
+            return Err(error);
         }
         Ok(run_id)
     }
@@ -95,45 +134,47 @@ impl Runs {
         &self,
         run: &RunId,
         after: Option<u64>,
-    ) -> Result<impl Stream<Item = Result<(u64, RunEvent), String>> + Send + use<>, async_nats::Error> {
+    ) -> Result<impl Stream<Item = Result<(u64, RunEvent), FollowError>> + Send + use<>, FollowError> {
         let deliver_policy = match after {
             Some(sequence) => DeliverPolicy::ByStartSequence {
                 start_sequence: sequence + 1,
             },
             None => DeliverPolicy::All,
         };
-        let messages = self
-            .events
-            .create_consumer(pull::OrderedConfig {
-                filter_subject: events_subject(run),
-                deliver_policy,
-                ..Default::default()
-            })
-            .await?
-            .messages()
-            .await?;
+        let subscribed = async {
+            let consumer = self
+                .events
+                .create_consumer(pull::OrderedConfig {
+                    filter_subject: events_subject(run),
+                    deliver_policy,
+                    ..Default::default()
+                })
+                .await?;
+            Ok::<_, async_nats::Error>(consumer.messages().await?)
+        };
+        let messages = subscribed.await.map_err(FollowError::Subscribe)?;
 
         Ok(messages.map(|message| {
-            let message = message.map_err(|error| error.to_string())?;
-            let sequence = message.info().map_err(|error| error.to_string())?.stream_sequence;
-            let event: RunEvent = serde_json::from_slice(&message.payload).map_err(|error| error.to_string())?;
+            let message = message.map_err(|error| FollowError::Receive(error.into()))?;
+            let sequence = message.info().map_err(FollowError::Receive)?.stream_sequence;
+            let event: RunEvent = serde_json::from_slice(&message.payload)?;
             Ok((sequence, event))
         }))
     }
 
     /// Asks the runner holding the job to stop it. Harmless if the run already ended.
-    pub async fn cancel(&self, run: &RunId) -> Result<(), async_nats::Error> {
-        self.client.publish(cancel_subject(run), "".into()).await?;
-        self.client.flush().await?;
-        Ok(())
+    pub async fn cancel(&self, run: &RunId) -> Result<(), CancelError> {
+        let sent = async {
+            self.client.publish(cancel_subject(run), "".into()).await?;
+            self.client.flush().await?;
+            Ok::<_, async_nats::Error>(())
+        };
+        sent.await.map_err(CancelError)
     }
 
     async fn publish_event(&self, run: &RunId, event: &RunEvent) -> Result<(), SubmitError> {
         let payload = serde_json::to_vec(event).expect("events always serialize");
         let published = async { self.js.publish(events_subject(run), payload.into()).await?.await };
-        published
-            .await
-            .map(drop)
-            .map_err(|error| SubmitError::Unavailable(error.to_string()))
+        published.await.map(drop).map_err(SubmitError::Unavailable)
     }
 }

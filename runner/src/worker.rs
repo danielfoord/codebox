@@ -7,7 +7,7 @@ use async_nats::jetstream::{self, AckKind};
 use codebox_protocol::nats::{
     JOB_ACK_WAIT, cancel_subject, ensure_streams, events_subject, runners_consumer,
 };
-use codebox_protocol::{Project, RunEvent, RunId, RunJob};
+use codebox_protocol::{Project, RunEvent, RunFailure, RunId, RunJob};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::sync::{Semaphore, mpsc};
@@ -135,7 +135,10 @@ impl JobContext {
             let cancel = self.cancel_signal(&job.run_id).await;
 
             let last = match Project::validate(job.files) {
-                Err(invalid) => RunEvent::Failed { message: invalid.to_string() },
+                Err(invalid) => {
+                    tracing::warn!(%invalid, "rejecting a job whose project is invalid");
+                    RunEvent::Failed { reason: RunFailure::InvalidJob }
+                }
                 Ok(project) => {
                     let mut running = std::pin::pin!(run_job(&self.sandbox, &project, job.mode, job.channel, events.clone(), cancel));
                     // Tell NATS the job is still being worked on, so a long build isn't redelivered to another runner.

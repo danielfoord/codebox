@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vite-plus/test';
 
-import { describe, idle, isFinal, reduce, tone, type RunEvent, type RunState } from './run.svelte';
+import { describe, failureMessage, idle, isFinal, reduce, tone, type RunEvent, type RunState } from './run.svelte';
 
 const exited = (overrides: Partial<Extract<RunEvent, { type: 'exited' }>> = {}): RunEvent => ({
     type: 'exited',
@@ -43,15 +43,15 @@ group('reduce', () => {
     });
 
     it('records platform failures as errors', () => {
-        const state = play([{ type: 'queued' }, { type: 'failed', message: 'the sandbox failed to start' }]);
+        const state = play([{ type: 'queued' }, { type: 'failed', reason: 'sandbox_start' }]);
         expect(state.phase).toBe('finished');
-        expect(state.error).toBe('the sandbox failed to start');
+        expect(state.failure).toEqual({ reason: 'sandbox_start' });
         expect(state.exit).toBeNull();
     });
 
     it('knows which events end a run', () => {
         expect(isFinal(exited())).toBe(true);
-        expect(isFinal({ type: 'failed', message: '' })).toBe(true);
+        expect(isFinal({ type: 'failed', reason: 'no_report' })).toBe(true);
         expect(isFinal({ type: 'queued' })).toBe(false);
         expect(isFinal({ type: 'output', stream: 'stdout', data: '' })).toBe(false);
     });
@@ -71,7 +71,7 @@ group('describe', () => {
         expect(describe(play([exited({ code: null, cancelled: true, duration_ms: 1_500 })]))).toBe(
             'Stopped after 1.5s',
         );
-        expect(describe(play([{ type: 'failed', message: 'x' }]))).toBe('Failed');
+        expect(describe(play([{ type: 'failed', reason: 'queue_full' }]))).toBe('Failed');
     });
 
     it('describes clippy and format runs', () => {
@@ -102,6 +102,17 @@ group('tone', () => {
         expect(tone(play([exited({ stage: 'building', code: 101 })]))).toBe('danger');
         expect(tone(play([exited({ code: null, timed_out: true })]))).toBe('danger');
         expect(tone(play([exited({ code: null, cancelled: true })]))).toBe('neutral');
-        expect(tone(play([{ type: 'failed', message: 'x' }]))).toBe('danger');
+        expect(tone(play([{ type: 'failed', reason: 'queue_full' }]))).toBe('danger');
+    });
+});
+
+group('failureMessage', () => {
+    it('words every failure, and prefers the server’s reason for a refusal', () => {
+        expect(failureMessage({ reason: 'queue_full' })).toBe('Too many runs are waiting. Try again in a moment.');
+        expect(failureMessage({ reason: 'unreachable' })).toMatch(/^Couldn’t reach the server/);
+        expect(failureMessage({ reason: 'refused', detail: 'src/main.rs is required' })).toBe(
+            'src/main.rs is required',
+        );
+        expect(failureMessage({ reason: 'refused', detail: null })).toBe('The run was refused.');
     });
 });

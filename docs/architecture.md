@@ -164,8 +164,12 @@ Defined once in `crates/protocol` and used by both web and runner. All are JSON.
 { "type": "formatted", "files": [{ "path": "src/main.rs", "content": "fn main() {}\n" }] }  // format mode: files rustfmt changed
 { "type": "exited", "stage": "running", "code": 0, "duration_ms": 412,
   "timed_out": false, "cancelled": false, "truncated": false }
-{ "type": "failed", "message": "the sandbox failed to start" }
+{ "type": "failed", "reason": "sandbox_start" }
+// reason: sandbox_start | sandbox_crashed | unpack | format_unreadable | queue_full
+//       | queue_unavailable | no_report | invalid_job
 ```
+
+Failures are catalogued, never free text: `RunFailure` in `crates/protocol` is the list of reasons, and the browser words each one for people (`failureMessages` in `resources/js/lib/run.svelte.ts`, a `Record` keyed by reason, so a new reason can't ship unworded). The browser streams a run's events as server-sent events named `run` (`RUN_EVENT` on both sides). `POST /runs` refusals carry `StoreError`'s message with a 422, 429 or 503.
 
 Format mode runs `cargo fmt` in the sandbox, then reads `src/` back as a tar stream (capped at 1 MiB) and sends only the files rustfmt changed. The editor applies them only to files that haven't been edited since the request, as a single undoable edit.
 

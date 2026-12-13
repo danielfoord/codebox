@@ -1,13 +1,13 @@
 use std::future::Future;
 use std::time::Duration;
 
-use codebox_protocol::{Channel, File, Mode, OutputStream, Project, RunEvent, Stage};
+use codebox_protocol::{Channel, File, Mode, OutputStream, Project, RunEvent, RunFailure, Stage};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::output::{Budget, pump};
-use crate::sandbox::{Container, Sandbox, read_sources, source_tar};
+use crate::sandbox::{Container, Sandbox, Step, read_sources, source_tar};
 
 pub const EXTRACT_LIMIT: Duration = Duration::from_secs(10);
 pub const BUILD_LIMIT: Duration = Duration::from_secs(45);
@@ -16,6 +16,19 @@ pub const FORMAT_LIMIT: Duration = Duration::from_secs(10);
 /// The most a formatted `src/` may weigh as a tar stream: the project limit, room for rustfmt to grow
 /// the sources, and tar's per-file headers.
 const EXPORT_LIMIT: u64 = 1024 * 1024;
+
+/// Why the formatted sources couldn't be read back out of the container.
+#[derive(Debug, thiserror::Error)]
+enum ExportError {
+    #[error("reading the sources failed")]
+    Io(#[from] std::io::Error),
+    #[error("reading the sources took longer than {EXTRACT_LIMIT:?}")]
+    TimedOut,
+    #[error("the export step exited with {0}")]
+    Exited(std::process::ExitStatus),
+    #[error("the sources are larger than {EXPORT_LIMIT} bytes")]
+    TooLarge,
+}
 
 enum StageEnd {
     Exited(Option<i32>),
@@ -45,7 +58,7 @@ pub async fn run_job(
         Err(error) => {
             tracing::error!(%error, "sandbox failed to start");
             return RunEvent::Failed {
-                message: "the sandbox failed to start".into(),
+                reason: RunFailure::SandboxStart,
             };
         }
     };
@@ -63,7 +76,7 @@ pub async fn run_job(
     outcome.unwrap_or_else(|error| {
         tracing::error!(%error, "job failed");
         RunEvent::Failed {
-            message: "the sandbox failed while running the job".into(),
+            reason: RunFailure::SandboxCrashed,
         }
     })
 }
@@ -84,7 +97,7 @@ impl<C: Future<Output = ()>> Job<'_, C> {
         started: Instant,
     ) -> std::io::Result<RunEvent> {
         match self
-            .stage("extract", Some(source_tar(project)), EXTRACT_LIMIT)
+            .stage(Step::Extract, Some(source_tar(project)), EXTRACT_LIMIT)
             .await?
         {
             end if end.succeeded() => {}
@@ -93,7 +106,7 @@ impl<C: Future<Output = ()>> Job<'_, C> {
             }
             _ => {
                 return Ok(RunEvent::Failed {
-                    message: "the project could not be unpacked in the sandbox".into(),
+                    reason: RunFailure::Unpack,
                 });
             }
         }
@@ -101,12 +114,12 @@ impl<C: Future<Output = ()>> Job<'_, C> {
         enter(&self.events, Stage::Building).await;
         let (build, run) = match mode {
             Mode::Clippy => {
-                let end = self.stage("clippy", None, BUILD_LIMIT).await?;
+                let end = self.stage(Step::Clippy, None, BUILD_LIMIT).await?;
                 return Ok(self.exited(Stage::Building, end, started));
             }
             Mode::Format => return self.format(project, started).await,
-            Mode::Test => ("test-build", "test"),
-            Mode::Build | Mode::Run => ("build", "run"),
+            Mode::Test => (Step::TestBuild, Step::Test),
+            Mode::Build | Mode::Run => (Step::Build, Step::Run),
         };
         let end = self.stage(build, None, BUILD_LIMIT).await?;
         if mode == Mode::Build || !end.succeeded() {
@@ -120,7 +133,7 @@ impl<C: Future<Output = ()>> Job<'_, C> {
 
     /// Runs rustfmt, then reads the sources back and sends the ones it changed.
     async fn format(&mut self, project: &Project, started: Instant) -> std::io::Result<RunEvent> {
-        let end = self.stage("format", None, FORMAT_LIMIT).await?;
+        let end = self.stage(Step::Format, None, FORMAT_LIMIT).await?;
         if !end.succeeded() {
             return Ok(self.exited(Stage::Building, end, started));
         }
@@ -129,7 +142,7 @@ impl<C: Future<Output = ()>> Job<'_, C> {
             Err(error) => {
                 tracing::error!(%error, "reading formatted sources failed");
                 return Ok(RunEvent::Failed {
-                    message: "the formatted sources could not be read back".into(),
+                    reason: RunFailure::FormatUnreadable,
                 });
             }
         };
@@ -140,11 +153,11 @@ impl<C: Future<Output = ()>> Job<'_, C> {
 
     async fn stage(
         &mut self,
-        stage: &str,
+        step: Step,
         stdin: Option<Vec<u8>>,
         limit: Duration,
     ) -> std::io::Result<StageEnd> {
-        let mut child = self.container.exec(stage, stdin.is_some())?;
+        let mut child = self.container.exec(step, stdin.is_some())?;
         if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
             // Dropping the pipe afterwards closes stdin, which ends the tar stream.
             tokio::spawn(async move {
@@ -208,9 +221,9 @@ async fn enter(events: &mpsc::Sender<RunEvent>, stage: Stage) {
 }
 
 /// Reads `src/` back out of the container as a tar stream.
-async fn export(container: &Container) -> std::io::Result<Vec<u8>> {
+async fn export(container: &Container) -> Result<Vec<u8>, ExportError> {
     use tokio::io::AsyncReadExt;
-    let mut child = container.exec("export", false)?;
+    let mut child = container.exec(Step::Export, false)?;
     let mut stdout = child.stdout.take().expect("piped").take(EXPORT_LIMIT + 1);
     let mut archive = Vec::new();
     let read = async {
@@ -219,14 +232,12 @@ async fn export(container: &Container) -> std::io::Result<Vec<u8>> {
     };
     let status = tokio::time::timeout(EXTRACT_LIMIT, read)
         .await
-        .map_err(|_| std::io::Error::other("timed out"))??;
+        .map_err(|_| ExportError::TimedOut)??;
     if !status.success() {
-        return Err(std::io::Error::other(format!(
-            "export exited with {status}"
-        )));
+        return Err(ExportError::Exited(status));
     }
     if archive.len() as u64 > EXPORT_LIMIT {
-        return Err(std::io::Error::other("formatted sources are too large"));
+        return Err(ExportError::TooLarge);
     }
     Ok(archive)
 }
