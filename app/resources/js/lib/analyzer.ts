@@ -142,6 +142,8 @@ export interface Diagnostic {
 
 export interface PublishDiagnosticsParams {
     uri: string;
+    /** The document version the diagnostics describe, when rust-analyzer knows it. */
+    version?: number;
     diagnostics: Diagnostic[];
 }
 

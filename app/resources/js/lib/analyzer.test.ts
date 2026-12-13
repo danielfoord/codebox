@@ -155,16 +155,16 @@ group('AnalyzerSession', () => {
             { path: 'Cargo.toml', content: '[package]\n' },
         ];
         sockets = [];
-        session = new AnalyzerSession(
-            () => files,
-            'stable',
-            (url) => {
-                const created = new FakeSocket(url);
-                sockets.push(created);
-                return created;
-            },
-        );
+        session = create(() => files);
     });
+
+    function create(source: () => ProjectFile[]): AnalyzerSession {
+        return new AnalyzerSession(source, 'stable', (url) => {
+            const created = new FakeSocket(url);
+            sockets.push(created);
+            return created;
+        });
+    }
 
     afterEach(() => {
         vi.useRealTimers();
@@ -202,6 +202,47 @@ group('AnalyzerSession', () => {
             method: method.didSave,
             params: { textDocument: { uri: serverUri('src/main.rs') } },
         });
+    });
+
+    it('reads every file even before it can send, so the effect calling it tracks the files', () => {
+        // The editor syncs from a Svelte effect, which re-runs only for what the first run read. Were sync() to
+        // return before reading, the effect would never run again and no later edit would reach rust-analyzer.
+        let reads = 0;
+        const counted = (path: string): ProjectFile => ({
+            path,
+            get content() {
+                reads++;
+                return '';
+            },
+        });
+        session = create(() => [counted('src/main.rs'), counted('src/util.rs')]);
+        session.sync();
+        expect(reads).toBe(2);
+    });
+
+    it('ignores diagnostics for text that has since changed', async () => {
+        const current = await connect();
+        const counts: number[] = [];
+        session.ondiagnostics = (_path, diagnostics) => counts.push(diagnostics.length);
+        files = [{ ...files[0], content: 'fn main() { 1 }\n' }, files[1]];
+        session.sync();
+
+        const publish = (version: number, messages: string[]) =>
+            current.deliver({
+                jsonrpc: '2.0',
+                method: method.publishDiagnostics,
+                params: {
+                    uri: serverUri('src/main.rs'),
+                    version,
+                    diagnostics: messages.map((message) => ({
+                        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+                        message,
+                    })),
+                },
+            });
+        publish(1, ['about the old text']);
+        publish(2, []);
+        expect(counts).toEqual([0]);
     });
 
     it('is ready once rust-analyzer has indexed', async () => {
