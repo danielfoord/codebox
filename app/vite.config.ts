@@ -38,6 +38,8 @@ export default defineConfig({
         svelte(),
         tailwindcss(),
     ]),
+    // rust-analyzer's worker loads its wasm bindings with a dynamic import, which needs a module worker.
+    worker: { format: 'es' },
     server: {
         host: 'localhost',
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.

@@ -1,45 +1,22 @@
 /**
- * The editor's side of an analyzer session: LSP (JSON-RPC) over a WebSocket to `GET /analyzer/{channel}`,
- * which web relays to a rust-analyzer in a sandbox. See docs/architecture.md, *Code intelligence*.
+ * The editor's side of rust-analyzer, which runs in the browser: compiled to WebAssembly (crates/analyzer)
+ * and hosted in a Web Worker, so typing never waits on it. The editor speaks LSP (JSON-RPC) to it, through
+ * `postMessage`. See docs/architecture.md, *Code intelligence*.
  *
- * Only the slice of LSP the editor uses is typed here. The runner sends `initialize` on the editor's
- * behalf, so what the editor supports is declared in runner/src/analyzer/session.rs.
+ * Only the slice of LSP the editor uses is typed here; crates/analyzer/src/server.rs answers it.
  */
 
-/** Every reason a session ends or doesn't start: crates/protocol's `AnalyzerFailure`. */
-export type AnalyzerFailure =
-    | 'capacity'
-    | 'idle'
-    | 'lifetime'
-    | 'crashed'
-    | 'lost'
-    | 'unavailable'
-    | 'too_many_sessions'
-    | 'over_limit';
+/** Every reason rust-analyzer stops or doesn't start. */
+export type AnalyzerFailure = 'unsupported' | 'download' | 'crashed';
 
 /** Each failure's wording for the status bar. A `Record`, so a new reason can't ship without it. */
 export const analyzerMessages: Record<AnalyzerFailure, string> = {
-    capacity: 'rust-analyzer is busy right now',
-    idle: 'rust-analyzer paused while you were away',
-    lifetime: 'rust-analyzer is restarting',
+    unsupported: 'rust-analyzer needs a browser with WebAssembly',
+    download: 'Couldn’t download rust-analyzer',
     crashed: 'rust-analyzer stopped',
-    lost: 'Lost touch with rust-analyzer',
-    unavailable: 'rust-analyzer is unavailable',
-    too_many_sessions: 'rust-analyzer is open in too many tabs',
-    over_limit: 'rust-analyzer stopped: too much at once',
 };
 
-const failures = new Set<string>(Object.keys(analyzerMessages));
-
-/** The close code web ends a session with, its reason an `AnalyzerFailure`: `SESSION_ENDED_CLOSE_CODE`. */
-export const SESSION_ENDED_CLOSE_CODE = 4000;
-
-/** Why a socket closed: a catalogued failure, or `null` when it simply dropped (network, deploy). */
-export function closeReason(code: number, reason: string): AnalyzerFailure | null {
-    return code === SESSION_ENDED_CLOSE_CODE && failures.has(reason) ? (reason as AnalyzerFailure) : null;
-}
-
-/** Where the sandbox keeps the project: runner/src/analyzer/session.rs's `WORKSPACE_URI`. */
+/** Where the editor's files live for rust-analyzer: crates/analyzer's `PROJECT_URI`. */
 const WORKSPACE_URI = 'file:///playground/';
 
 export function serverUri(path: string): string {
@@ -51,15 +28,20 @@ export function projectPath(uri: string): string | null {
     return uri.startsWith(WORKSPACE_URI) ? uri.slice(WORKSPACE_URI.length) : null;
 }
 
-/** rust-analyzer only reads Rust sources: the image owns `Cargo.toml`. */
+/** rust-analyzer reads the Rust sources; `Cargo.toml` only says which crates to load (`dependencyNames`). */
 export function isAnalyzed(path: string): boolean {
     return path.startsWith('src/') && path.endsWith('.rs');
 }
 
-export function socketUrl(location: { protocol: string; host: string }, channel: string): string {
-    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    return `${scheme}://${location.host}/analyzer/${channel}`;
-}
+/** What the page tells the worker. */
+export type ToWorker =
+    /** Load rust-analyzer with these crates (`Cargo.toml`'s dependencies). Sent once, first. */
+    | { kind: 'start'; dependencies: string[] }
+    /** A JSON-RPC message. */
+    | { kind: 'message'; text: string };
+
+/** What the worker tells the page. */
+export type FromWorker = { kind: 'message'; text: string } | { kind: 'failed'; failure: AnalyzerFailure };
 
 // The slice of LSP the editor uses. Positions are 0-based, in UTF-16 code units, as in Monaco.
 
@@ -166,7 +148,6 @@ export const method = {
     didOpen: 'textDocument/didOpen',
     didChange: 'textDocument/didChange',
     didClose: 'textDocument/didClose',
-    didSave: 'textDocument/didSave',
     completion: 'textDocument/completion',
     resolveCompletion: 'completionItem/resolve',
     hover: 'textDocument/hover',
@@ -184,8 +165,8 @@ interface Envelope {
     error?: { code: number; message: string };
 }
 
-/** What a socket must offer: a browser `WebSocket`, or a stand-in in tests. */
-export interface MessageSocket {
+/** Where the connection sends messages: the worker, or a stand-in in tests. */
+export interface MessageSink {
     send(data: string): void;
 }
 
@@ -194,23 +175,23 @@ export class RequestError extends Error {}
 type Waiting = { resolve: (text: string) => void; reject: (error: Error) => void };
 
 /**
- * JSON-RPC over a socket: requests matched to responses by id, notifications dispatched by method.
+ * JSON-RPC over a message channel: requests matched to responses by id, notifications dispatched by method.
  * Payloads are parsed where their type is known, so nothing here is untyped.
  */
 export class Connection {
-    #socket: MessageSocket;
+    #sink: MessageSink;
     #nextId = 1;
     #waiting = new Map<number, Waiting>();
     #handlers = new Map<string, (text: string) => void>();
 
-    constructor(socket: MessageSocket) {
-        this.#socket = socket;
+    constructor(sink: MessageSink) {
+        this.#sink = sink;
     }
 
     /** Sends a request; `signal` cancels it (`$/cancelRequest`) and rejects the promise. */
     request<T>(name: string, params: object, signal?: AbortSignal): Promise<T> {
         const id = this.#nextId++;
-        this.#socket.send(JSON.stringify({ jsonrpc: '2.0', id, method: name, params }));
+        this.#sink.send(JSON.stringify({ jsonrpc: '2.0', id, method: name, params }));
         return new Promise<T>((resolve, reject) => {
             this.#waiting.set(id, {
                 resolve: (text) => {
@@ -228,7 +209,7 @@ export class Connection {
     }
 
     notify(name: string, params: object): void {
-        this.#socket.send(JSON.stringify({ jsonrpc: '2.0', method: name, params }));
+        this.#sink.send(JSON.stringify({ jsonrpc: '2.0', method: name, params }));
     }
 
     on<P>(name: string, handler: (params: P) => void): void {
@@ -238,7 +219,7 @@ export class Connection {
         });
     }
 
-    /** Feeds a message from the socket in. */
+    /** Feeds a message from the other side in. */
     receive(text: string): void {
         const message: Envelope = JSON.parse(text);
         if (message.method === undefined && typeof message.id === 'number') {
@@ -251,7 +232,7 @@ export class Connection {
         }
     }
 
-    /** Rejects every request still waiting: the socket closed. */
+    /** Rejects every request still waiting: the other side is gone. */
     close(): void {
         for (const waiting of this.#waiting.values()) waiting.reject(new RequestError('closed'));
         this.#waiting.clear();

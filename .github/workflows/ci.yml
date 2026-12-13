@@ -136,11 +136,57 @@ jobs:
               env:
                   RUNNER_RUNTIME: runsc
 
-            # One at a time: the crash test kills analyzer containers.
-            - name: Analyzer integration tests (gVisor)
-              run: cargo test --test analyzer -- --ignored --test-threads=1 --nocapture
-              env:
-                  RUNNER_RUNTIME: runsc
+    analyzer:
+        name: Analyzer
+        # rust-analyzer for the browser (crates/analyzer): the wasm module and source packs, built as the web
+        # image builds them and handed to the End-to-end job, then its tests over them.
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: crates/analyzer
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: docker/setup-buildx-action@v4
+
+            - name: Build the wasm module and packs
+              uses: docker/build-push-action@v7
+              with:
+                  context: .
+                  file: app/Dockerfile
+                  target: analyzer
+                  outputs: type=local,dest=app/public/analyzer
+                  cache-from: type=gha,scope=analyzer
+                  cache-to: type=gha,scope=analyzer,mode=max
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: analyzer
+                  path: app/public/analyzer
+                  retention-days: 1
+
+            # Its own rust-toolchain.toml: the repo's toolchain plus the wasm target and rust-src.
+            - name: Install toolchain
+              run: rustup show active-toolchain || rustup toolchain install
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: crates/analyzer
+                  cache-on-failure: true
+
+            - name: Lint
+              run: |
+                  cargo clippy --all-targets --all-features -- -D warnings
+                  cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings
+
+            - name: Test, including over the built packs
+              run: cargo test --release -- --include-ignored
 
     frontend:
         name: Frontend
@@ -173,6 +219,7 @@ jobs:
         name: End-to-end
         # The whole stack, as `task e2e` runs it: Postgres, NATS and the runner in Docker (the runner under runc:
         # the Runner job covers gVisor), the app from `cargo run`, and Playwright driving the runner's Google Chrome.
+        needs: analyzer
         runs-on: ubuntu-latest
         env:
             CARGO_TERM_COLOR: always
@@ -234,6 +281,11 @@ jobs:
               run: |
                   npm ci
                   npm run build
+
+            - uses: actions/download-artifact@v7
+              with:
+                  name: analyzer
+                  path: app/public/analyzer
 
             - name: End-to-end tests
               run: npx playwright test

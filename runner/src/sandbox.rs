@@ -21,8 +21,6 @@ pub enum Step {
     Format,
     /// Writes `src/` to stdout as a tar stream.
     Export,
-    /// rust-analyzer, speaking LSP on stdin and stdout, for an analyzer session.
-    Analyzer,
 }
 
 impl Step {
@@ -36,7 +34,6 @@ impl Step {
             Step::Clippy => "clippy",
             Step::Format => "format",
             Step::Export => "export",
-            Step::Analyzer => "analyzer",
         }
     }
 }
@@ -59,10 +56,7 @@ const REMOVE_DEADLINE: Duration = Duration::from_secs(20);
 const REMOVE_RETRY: Duration = Duration::from_millis(250);
 
 const JOB_CONTAINER_PREFIX: &str = "codebox-job";
-const ANALYZER_CONTAINER_PREFIX: &str = "codebox-analyzer";
 const JOB_MEMORY: &str = "1g";
-/// rust-analyzer's index of the allowlisted crates alone takes about 1.07 GB.
-const ANALYZER_MEMORY: &str = "1536m";
 
 #[derive(Debug, Clone)]
 pub struct Sandbox {
@@ -78,25 +72,46 @@ impl Sandbox {
     /// Starts an idle job container for `channel`. Stages then run inside it with [`Container::exec`],
     /// and inherit the channel from its environment.
     pub async fn start(&self, channel: Channel) -> Result<Container, StartError> {
-        self.launch(JOB_CONTAINER_PREFIX, channel, JOB_MEMORY, None)
-            .await
-    }
-
-    /// Starts an idle container for an analyzer session, which outlives any job: it stays up for
-    /// `lifetime` (a backstop: the runner removes it when the session ends) and has room for
-    /// rust-analyzer's index.
-    pub async fn start_analyzer(
-        &self,
-        channel: Channel,
-        lifetime: Duration,
-    ) -> Result<Container, StartError> {
-        self.launch(
-            ANALYZER_CONTAINER_PREFIX,
-            channel,
-            ANALYZER_MEMORY,
-            Some(lifetime),
-        )
-        .await
+        let container = Container {
+            name: format!("{JOB_CONTAINER_PREFIX}-{}", uuid::Uuid::new_v4()),
+        };
+        let mut command = Command::new("docker");
+        command
+            .args(["run", "--detach", "--rm", "--name", &container.name])
+            .args(["--label", &format!("{OWNER_LABEL}={}", self.owner)])
+            .args(["--runtime", &self.runtime])
+            .args(["--network", "none"])
+            .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
+            .args([
+                "--memory",
+                JOB_MEMORY,
+                "--memory-swap",
+                JOB_MEMORY,
+                "--cpus",
+                "1",
+            ])
+            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
+            .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
+        if self.runtime == GVISOR_RUNTIME {
+            // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
+            // so --pids-limit doesn't bound them. Its kernel does enforce RLIMIT_NPROC, per sandbox.
+            command.args(["--ulimit", "nproc=256"]);
+        } else {
+            // Under runc, RLIMIT_NPROC would count the sandbox user's processes across every job on the
+            // host; the pids cgroup is per container.
+            command.args(["--pids-limit", "256"]);
+        }
+        command.arg(&self.image);
+        let output = command.stdin(Stdio::null()).output().await?;
+        if output.status.success() {
+            Ok(container)
+        } else {
+            // Nothing to clean up: the container never started.
+            std::mem::forget(container);
+            Err(StartError::Refused {
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            })
+        }
     }
 
     /// Removes every container this runner started and waits until they're gone, returning how many
@@ -127,52 +142,6 @@ impl Sandbox {
         let filter = format!("label={OWNER_LABEL}={}", self.owner);
         let listed = docker(&["ps", "--all", "--quiet", "--filter", &filter]).await?;
         Ok(listed.split_whitespace().map(str::to_owned).collect())
-    }
-
-    async fn launch(
-        &self,
-        prefix: &str,
-        channel: Channel,
-        memory: &str,
-        lifetime: Option<Duration>,
-    ) -> Result<Container, StartError> {
-        let container = Container {
-            name: format!("{prefix}-{}", uuid::Uuid::new_v4()),
-        };
-        let mut command = Command::new("docker");
-        command
-            .args(["run", "--detach", "--rm", "--name", &container.name])
-            .args(["--label", &format!("{OWNER_LABEL}={}", self.owner)])
-            .args(["--runtime", &self.runtime])
-            .args(["--network", "none"])
-            .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
-            .args(["--memory", memory, "--memory-swap", memory, "--cpus", "1"])
-            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
-            .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
-        if self.runtime == GVISOR_RUNTIME {
-            // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
-            // so --pids-limit doesn't bound them. Its kernel does enforce RLIMIT_NPROC, per sandbox.
-            command.args(["--ulimit", "nproc=256"]);
-        } else {
-            // Under runc, RLIMIT_NPROC would count the sandbox user's processes across every job on the
-            // host; the pids cgroup is per container.
-            command.args(["--pids-limit", "256"]);
-        }
-        command.arg(&self.image);
-        if let Some(lifetime) = lifetime {
-            // In place of the image's short `sleep`.
-            command.args(["sleep", &lifetime.as_secs().to_string()]);
-        }
-        let output = command.stdin(Stdio::null()).output().await?;
-        if output.status.success() {
-            Ok(container)
-        } else {
-            // Nothing to clean up: the container never started.
-            std::mem::forget(container);
-            Err(StartError::Refused {
-                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            })
-        }
     }
 }
 

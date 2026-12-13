@@ -1,6 +1,35 @@
 # syntax=docker/dockerfile:1.7
 # Build context is the repo root (`docker build -f app/Dockerfile .`): the app depends on crates/protocol,
-# which embeds sandbox/Cargo.toml as its crate allowlist. app/Dockerfile.dockerignore trims the context.
+# which embeds sandbox/Cargo.toml as its crate allowlist, and serves the browser's rust-analyzer, built from
+# crates/analyzer over the sandbox's project. app/Dockerfile.dockerignore trims the context.
+
+# rust-analyzer for the browser: the wasm module, and `extract`, which packs sources for it.
+FROM rust:1.100.1-trixie AS analyzer-build
+RUN cargo install wasm-bindgen-cli --version 0.2.130 --locked
+WORKDIR /src/crates/analyzer
+COPY crates/analyzer ./
+# rust-toolchain.toml adds the wasm target and rust-src on first use.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/crates/analyzer/target \
+    cargo build --release --locked --lib --target wasm32-unknown-unknown \
+    && cargo build --release --locked --features extract --bin extract \
+    && wasm-bindgen --target web --out-dir /pkg target/wasm32-unknown-unknown/release/codebox_analyzer.wasm \
+    && cp target/release/extract /usr/local/bin/extract
+
+# The packs: the sandbox's project, loaded as rust-analyzer loads it, on the sandbox's toolchain.
+FROM rust:1.100.1-slim-trixie AS analyzer-packs
+RUN rustup component add rust-src
+WORKDIR /playground
+COPY sandbox/Cargo.toml sandbox/Cargo.lock ./
+COPY sandbox/src ./src
+RUN cargo fetch --locked
+COPY --from=analyzer-build /usr/local/bin/extract /usr/local/bin/extract
+COPY --from=analyzer-build /pkg /pkg
+RUN extract . /out /pkg/codebox_analyzer.js /pkg/codebox_analyzer_bg.wasm
+
+# What `task analyzer:build` writes to app/public/analyzer (`--target analyzer --output ...`).
+FROM scratch AS analyzer
+COPY --from=analyzer-packs /out /
 
 FROM node:26.11.1-trixie-slim AS assets
 WORKDIR /src
@@ -27,6 +56,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=server /usr/local/bin/codebox /app/codebox
 COPY --from=assets /src/public ./public
+COPY --from=analyzer / ./public/analyzer
 COPY app/resources/views ./resources/views
 COPY --chown=codebox app/storage ./storage
 USER codebox

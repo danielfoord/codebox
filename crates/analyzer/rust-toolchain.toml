@@ -1,0 +1,6 @@
+# The repo's toolchain, plus what this crate needs: the wasm target, and the standard library's source,
+# which `extract` packs for the browser.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["wasm32-unknown-unknown"]

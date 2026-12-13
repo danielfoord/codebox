@@ -1,4 +1,3 @@
-use codebox_runner::analyzer::{Analyzers, Capacity};
 use codebox_runner::sandbox::{GVISOR_RUNTIME, Sandbox};
 use codebox_runner::worker::Worker;
 use codebox_runner::{ALLOW_INSECURE_RUNTIME, ensure_isolated_runtime};
@@ -36,14 +35,6 @@ async fn main() {
     let concurrency: u32 = env("RUNNER_CONCURRENCY", "2")
         .parse()
         .expect("RUNNER_CONCURRENCY is a number");
-    let capacity = Capacity {
-        sessions: env("RUNNER_ANALYZERS", "6")
-            .parse()
-            .expect("RUNNER_ANALYZERS is a number"),
-        warm: env("RUNNER_ANALYZER_POOL", "1")
-            .parse()
-            .expect("RUNNER_ANALYZER_POOL is a number"),
-    };
     let nats_url = env("NATS_URL", "nats://127.0.0.1:4222");
     remove_containers(&sandbox, "left behind by an earlier run").await;
 
@@ -60,15 +51,11 @@ async fn main() {
         image = sandbox.image,
         runtime = sandbox.runtime,
         concurrency,
-        analyzers = capacity.sessions,
-        warm_analyzers = capacity.warm,
         "runner ready"
     );
 
-    let analyzers = Analyzers::new(worker.client(), sandbox.clone(), capacity);
-    let shutdown = shutdown().shared();
-    tokio::join!(worker.run(shutdown.clone()), analyzers.serve(shutdown));
-    // Jobs have drained; analyzer sessions and the warm pool end here, before the process does.
+    worker.run(shutdown().shared()).await;
+    // Jobs have drained; anything left goes before the process does.
     remove_containers(&sandbox, "still running at shutdown").await;
     tracing::info!("stopped");
 }
