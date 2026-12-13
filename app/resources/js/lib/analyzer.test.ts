@@ -3,15 +3,15 @@ import { afterEach, beforeEach, describe as group, expect, it, vi } from 'vite-p
 import {
     Connection,
     RequestError,
-    SESSION_ENDED_CLOSE_CODE,
-    closeReason,
     isAnalyzed,
     method,
     projectPath,
     serverUri,
-    socketUrl,
+    type FromWorker,
+    type ToWorker,
 } from './analyzer';
-import { AnalyzerSession, CAPACITY_RETRY_MS, SAVE_DELAY_MS, recovery, type SessionSocket } from './analyzer.svelte';
+import { AnalyzerHost, DIAGNOSTICS_DELAY_MS, LoadError, type WasmAnalyzer } from './analyzer-host';
+import { AnalyzerSession, DEPENDENCIES_SETTLE_MS, recovery, type AnalyzerWorker } from './analyzer.svelte';
 import type { ProjectFile } from './workspace.svelte';
 
 interface Sent {
@@ -24,65 +24,49 @@ interface Sent {
     };
 }
 
-class FakeSocket implements SessionSocket {
+class FakeWorker implements AnalyzerWorker {
+    dependencies: string[] | null = null;
     sent: Sent[] = [];
-    closed: number | null = null;
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: ((event: { code: number; reason: string }) => void) | null = null;
+    terminated = false;
+    onmessage: ((event: { data: FromWorker }) => void) | null = null;
+    onerror: (() => void) | null = null;
 
-    constructor(readonly url: string) {}
-
-    send(data: string): void {
-        this.sent.push(JSON.parse(data));
+    postMessage(message: ToWorker): void {
+        if (message.kind === 'start') this.dependencies = message.dependencies;
+        else this.sent.push(JSON.parse(message.text));
     }
 
-    close(code?: number): void {
-        this.closed = code ?? null;
+    terminate(): void {
+        this.terminated = true;
     }
 
     deliver(message: object): void {
-        this.onmessage?.({ data: JSON.stringify(message) });
+        this.onmessage?.({ data: { kind: 'message', text: JSON.stringify(message) } });
+    }
+
+    fail(failure: 'download' | 'crashed'): void {
+        this.onmessage?.({ data: { kind: 'failed', failure } });
     }
 
     methods(): string[] {
         return this.sent.map((message) => message.method);
     }
-
-    end(reason: string): void {
-        this.onclose?.({ code: SESSION_ENDED_CLOSE_CODE, reason });
-    }
 }
 
 group('the wire', () => {
-    it('reads catalogued close reasons and nothing else', () => {
-        expect(closeReason(SESSION_ENDED_CLOSE_CODE, 'capacity')).toBe('capacity');
-        expect(closeReason(SESSION_ENDED_CLOSE_CODE, 'made_up')).toBeNull();
-        expect(closeReason(1006, 'crashed')).toBeNull();
-    });
-
-    it('maps project paths into the sandbox workspace and back', () => {
+    it('maps project paths to rust-analyzer’s and back', () => {
         expect(serverUri('src/main.rs')).toBe('file:///playground/src/main.rs');
         expect(projectPath('file:///playground/src/util.rs')).toBe('src/util.rs');
-        expect(projectPath('file:///rustlib/src/rust/library/std/src/lib.rs')).toBeNull();
+        expect(projectPath('file:///rustlib/library/std/src/lib.rs')).toBeNull();
         expect(isAnalyzed('src/net/mod.rs')).toBe(true);
         expect(isAnalyzed('Cargo.toml')).toBe(false);
-    });
-
-    it('opens secure sockets from secure pages', () => {
-        expect(socketUrl({ protocol: 'https:', host: 'codebox.dev' }, 'stable')).toBe(
-            'wss://codebox.dev/analyzer/stable',
-        );
-        expect(socketUrl({ protocol: 'http:', host: 'localhost:8000' }, 'nightly')).toBe(
-            'ws://localhost:8000/analyzer/nightly',
-        );
     });
 });
 
 group('Connection', () => {
     it('matches responses to requests and dispatches notifications', async () => {
-        const socket = new FakeSocket('');
-        const connection = new Connection(socket);
+        const sent: string[] = [];
+        const connection = new Connection({ send: (text) => sent.push(text) });
         const statuses: boolean[] = [];
         connection.on<{ quiescent: boolean }>(method.serverStatus, (status) => statuses.push(status.quiescent));
 
@@ -100,13 +84,13 @@ group('Connection', () => {
     });
 
     it('cancels requests and rejects the rest when closed', async () => {
-        const socket = new FakeSocket('');
-        const connection = new Connection(socket);
+        const sent: Sent[] = [];
+        const connection = new Connection({ send: (text) => sent.push(JSON.parse(text)) });
         const controller = new AbortController();
         const cancelled = connection.request('slow', {}, controller.signal);
         controller.abort();
         await expect(cancelled).rejects.toBeInstanceOf(RequestError);
-        expect(socket.sent.at(-1)).toMatchObject({ method: method.cancelRequest, params: { id: 1 } });
+        expect(sent.at(-1)).toMatchObject({ method: method.cancelRequest, params: { id: 1 } });
 
         const pending = connection.request('never', {});
         connection.close();
@@ -116,28 +100,114 @@ group('Connection', () => {
 
 group('recovery', () => {
     it('follows the failure table', () => {
-        expect(recovery(null, 0)).toBe('reconnect');
-        expect(recovery('lost', 0)).toBe('reconnect');
-        expect(recovery('idle', 0)).toBe('on-activity');
-        expect(recovery('capacity', 0)).toBe('on-activity');
-        expect(recovery('crashed', 1)).toBe('reconnect');
+        expect(recovery('download', 0)).toBe('retry');
+        expect(recovery('crashed', 1)).toBe('retry');
         expect(recovery('crashed', 2)).toBe('manual');
-        expect(recovery('over_limit', 0)).toBe('manual');
+        expect(recovery('unsupported', 0)).toBe('manual');
+    });
+});
+
+group('AnalyzerHost', () => {
+    class FakeAnalyzer implements WasmAnalyzer {
+        handled: string[] = [];
+        changed = false;
+        diagnosed = 0;
+        explode = false;
+
+        handle(message: string): string[] {
+            if (this.explode) throw new Error('unreachable');
+            this.handled.push(message);
+            this.changed = !message.includes('"id"');
+            return message.includes('"id"') ? [`reply to ${message}`] : [];
+        }
+
+        pending(): boolean {
+            return this.changed;
+        }
+
+        diagnostics(): string[] {
+            this.changed = false;
+            this.diagnosed++;
+            return ['diagnostics'];
+        }
+    }
+
+    let analyzer: FakeAnalyzer;
+    let posted: FromWorker[];
+    let finishLoading: () => void;
+    let host: AnalyzerHost;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        analyzer = new FakeAnalyzer();
+        posted = [];
+        host = new AnalyzerHost(
+            () => new Promise((resolve) => (finishLoading = () => resolve(analyzer))),
+            (message) => posted.push(message),
+        );
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    const request = '{"id":1}';
+    const change = '{"method":"textDocument/didChange"}';
+
+    it('holds messages until rust-analyzer has loaded, then hands them over in order', async () => {
+        host.receive({ kind: 'start', dependencies: [] });
+        host.receive({ kind: 'message', text: change });
+        host.receive({ kind: 'message', text: request });
+        expect(analyzer.handled).toEqual([]);
+
+        finishLoading();
+        await vi.waitFor(() => expect(analyzer.handled).toEqual([change, request]));
+        expect(posted).toEqual([{ kind: 'message', text: `reply to ${request}` }]);
+    });
+
+    it('runs diagnostics once changes settle', async () => {
+        host.receive({ kind: 'start', dependencies: [] });
+        finishLoading();
+        await Promise.resolve();
+        host.receive({ kind: 'message', text: change });
+        vi.advanceTimersByTime(DIAGNOSTICS_DELAY_MS - 1);
+        host.receive({ kind: 'message', text: change });
+        vi.advanceTimersByTime(DIAGNOSTICS_DELAY_MS - 1);
+        expect(analyzer.diagnosed).toBe(0);
+        vi.advanceTimersByTime(1);
+        expect(analyzer.diagnosed).toBe(1);
+        expect(posted).toEqual([{ kind: 'message', text: 'diagnostics' }]);
+    });
+
+    it('reports a crash once and goes quiet', async () => {
+        host.receive({ kind: 'start', dependencies: [] });
+        finishLoading();
+        await Promise.resolve();
+        analyzer.explode = true;
+        host.receive({ kind: 'message', text: request });
+        host.receive({ kind: 'message', text: request });
+        expect(posted).toEqual([{ kind: 'failed', failure: 'crashed' }]);
+    });
+
+    it('reports why loading failed', async () => {
+        host = new AnalyzerHost(
+            () => Promise.reject(new LoadError('download')),
+            (message) => posted.push(message),
+        );
+        host.receive({ kind: 'start', dependencies: [] });
+        await vi.waitFor(() => expect(posted).toEqual([{ kind: 'failed', failure: 'download' }]));
     });
 });
 
 group('AnalyzerSession', () => {
     let files: ProjectFile[];
-    let sockets: FakeSocket[];
+    let workers: FakeWorker[];
     let session: AnalyzerSession;
 
-    const socket = (): FakeSocket => sockets.at(-1)!;
+    const worker = (): FakeWorker => workers.at(-1)!;
 
-    /** Opens the socket and answers the editor's `initialize`, as the runner does. */
-    async function connect(): Promise<FakeSocket> {
+    /** Starts rust-analyzer and answers the editor's `initialize`, as the worker does once loaded. */
+    async function start(): Promise<FakeWorker> {
         session.wake();
-        const current = socket();
-        current.onopen?.();
+        const current = worker();
         const initialize = current.sent.find((message) => message.method === method.initialize)!;
         current.deliver({ jsonrpc: '2.0', id: initialize.id, result: { capabilities: {} } });
         // Lets the `initialize` response settle.
@@ -146,35 +216,35 @@ group('AnalyzerSession', () => {
         return current;
     }
 
+    function create(source: () => ProjectFile[], supported = true): AnalyzerSession {
+        return new AnalyzerSession(
+            source,
+            () => {
+                const created = new FakeWorker();
+                workers.push(created);
+                return created;
+            },
+            () => supported,
+        );
+    }
+
     beforeEach(() => {
         vi.useFakeTimers();
-        vi.stubGlobal('location', { protocol: 'http:', host: 'localhost:8000' });
         files = [
             { path: 'src/main.rs', content: 'mod util;\nfn main() {}\n' },
             { path: 'src/util.rs', content: '' },
-            { path: 'Cargo.toml', content: '[package]\n' },
+            { path: 'Cargo.toml', content: '[package]\nname = "playground"\n\n[dependencies]\nrand = "0.9"\n' },
         ];
-        sockets = [];
+        workers = [];
         session = create(() => files);
     });
 
-    function create(source: () => ProjectFile[]): AnalyzerSession {
-        return new AnalyzerSession(source, 'stable', (url) => {
-            const created = new FakeSocket(url);
-            sockets.push(created);
-            return created;
-        });
-    }
+    afterEach(() => vi.useRealTimers());
 
-    afterEach(() => {
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
-    });
-
-    it('waits for activity, then opens every Rust source', async () => {
-        expect(sockets).toHaveLength(0);
-        const current = await connect();
-        expect(current.url).toBe('ws://localhost:8000/analyzer/stable');
+    it('waits for activity, then loads the crates Cargo.toml lists and opens every Rust source', async () => {
+        expect(workers).toHaveLength(0);
+        const current = await start();
+        expect(current.dependencies).toEqual(['rand']);
         const opened = current.sent.filter((message) => message.method === method.didOpen);
         expect(opened.map((message) => message.params.textDocument?.uri)).toEqual([
             serverUri('src/main.rs'),
@@ -182,26 +252,32 @@ group('AnalyzerSession', () => {
         ]);
     });
 
-    it('sends changes and deletions, then saves once typing pauses', async () => {
-        const current = await connect();
-        vi.advanceTimersByTime(SAVE_DELAY_MS);
+    it('sends changes and deletions', async () => {
+        const current = await start();
         current.sent = [];
 
-        files = [{ ...files[0], content: 'mod util;\nfn main() { 1 }\n' }, files[1]];
+        files = [{ ...files[0], content: 'mod util;\nfn main() { 1 }\n' }, files[1], files[2]];
         session.sync();
-        files = [files[0]];
+        files = [files[0], files[2]];
         session.sync();
         expect(current.methods()).toEqual([method.didChange, method.didClose]);
         expect(current.sent[0].params.textDocument?.version).toBe(2);
         expect(current.sent[0].params.contentChanges).toEqual([{ text: 'mod util;\nfn main() { 1 }\n' }]);
+    });
 
-        vi.advanceTimersByTime(SAVE_DELAY_MS - 1);
-        expect(current.methods()).not.toContain(method.didSave);
+    it('reloads with the new crates once Cargo.toml settles', async () => {
+        const first = await start();
+        const manifest = (dependencies: string) => ({ path: 'Cargo.toml', content: `[dependencies]\n${dependencies}` });
+        files = [files[0], files[1], manifest('rand = "0.9"\nser')];
+        session.sync();
+        vi.advanceTimersByTime(DEPENDENCIES_SETTLE_MS / 2);
+        files = [files[0], files[1], manifest('rand = "0.9"\nserde = "1"\n')];
+        session.sync();
+        vi.advanceTimersByTime(DEPENDENCIES_SETTLE_MS - 1);
+        expect(workers).toHaveLength(1);
         vi.advanceTimersByTime(1);
-        expect(current.sent.at(-1)).toMatchObject({
-            method: method.didSave,
-            params: { textDocument: { uri: serverUri('src/main.rs') } },
-        });
+        expect(first.terminated).toBe(true);
+        expect(worker().dependencies).toEqual(['rand', 'serde']);
     });
 
     it('reads every file even before it can send, so the effect calling it tracks the files', () => {
@@ -221,10 +297,10 @@ group('AnalyzerSession', () => {
     });
 
     it('ignores diagnostics for text that has since changed', async () => {
-        const current = await connect();
+        const current = await start();
         const counts: number[] = [];
         session.ondiagnostics = (_path, diagnostics) => counts.push(diagnostics.length);
-        files = [{ ...files[0], content: 'fn main() { 1 }\n' }, files[1]];
+        files = [{ ...files[0], content: 'fn main() { 1 }\n' }, files[1], files[2]];
         session.sync();
 
         const publish = (version: number, messages: string[]) =>
@@ -246,50 +322,55 @@ group('AnalyzerSession', () => {
     });
 
     it('is ready once rust-analyzer has indexed', async () => {
-        const current = await connect();
+        const current = await start();
         expect(session.phase).toBe('indexing');
         current.deliver({ jsonrpc: '2.0', method: method.serverStatus, params: { health: 'ok', quiescent: true } });
         expect(session.phase).toBe('ready');
     });
 
     it('restarts after one crash and leaves a second to the person', async () => {
-        (await connect()).end('crashed');
+        (await start()).fail('crashed');
         expect(session.failure).toBe('crashed');
         vi.advanceTimersByTime(2000);
-        expect(sockets).toHaveLength(2);
+        expect(workers).toHaveLength(2);
 
-        (await connect()).end('crashed');
+        worker().fail('crashed');
         vi.advanceTimersByTime(60_000);
         session.wake();
-        expect(sockets).toHaveLength(2);
+        expect(workers).toHaveLength(2);
         expect(session.stuck).toBe(true);
 
         session.restart();
-        expect(sockets).toHaveLength(3);
+        expect(workers).toHaveLength(3);
         expect(session.stuck).toBe(false);
     });
 
-    it('asks a busy service again only after a while', async () => {
-        (await connect()).end('capacity');
+    it('retries a failed download with backoff', async () => {
+        (await start()).fail('download');
+        expect(session.failure).toBe('download');
         session.wake();
-        expect(sockets).toHaveLength(1);
-        vi.advanceTimersByTime(CAPACITY_RETRY_MS);
-        session.wake();
-        expect(sockets).toHaveLength(2);
+        expect(workers).toHaveLength(1);
+        vi.advanceTimersByTime(2000);
+        expect(workers).toHaveLength(2);
+        worker().fail('download');
+        vi.advanceTimersByTime(2000);
+        expect(workers).toHaveLength(2);
+        vi.advanceTimersByTime(2000);
+        expect(workers).toHaveLength(3);
     });
 
-    it('goes quiet when idle and comes back on the next activity', async () => {
-        (await connect()).end('idle');
+    it('says so when the browser can’t run it, and doesn’t try', () => {
+        session = create(() => files, false);
+        session.wake();
+        expect(workers).toHaveLength(0);
+        expect(session.failure).toBe('unsupported');
+        expect(session.stuck).toBe(true);
+    });
+
+    it('stops the worker when the editor goes away', async () => {
+        const current = await start();
+        session.stop();
+        expect(current.terminated).toBe(true);
         expect(session.phase).toBe('off');
-        expect(session.failure).toBeNull();
-        session.wake();
-        expect(sockets).toHaveLength(2);
-    });
-
-    it('replaces the session when the toolchain changes', async () => {
-        const first = await connect();
-        session.setChannel('nightly');
-        expect(first.closed).toBe(1000);
-        expect(socket().url).toBe('ws://localhost:8000/analyzer/nightly');
     });
 });

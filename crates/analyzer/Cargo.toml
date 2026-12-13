@@ -1,0 +1,49 @@
+[package]
+name = "codebox-analyzer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "rust-analyzer in the browser: an LSP server over prebuilt source packs, compiled to wasm"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The native pack builder (`extract`): loads a Cargo project the way rust-analyzer does.
+extract = ["dep:load-cargo", "dep:project-model"]
+
+[[bin]]
+name = "extract"
+required-features = ["extract"]
+
+[dependencies]
+# rust-analyzer's crates, published as ra_ap_*. Upgrade them together, with patches/ (see its README).
+base-db = { package = "ra_ap_base_db", version = "=0.0.370" }
+cfg = { package = "ra_ap_cfg", version = "=0.0.370" }
+hir = { package = "ra_ap_hir", version = "=0.0.370" }
+ide = { package = "ra_ap_ide", version = "=0.0.370" }
+ide-db = { package = "ra_ap_ide_db", version = "=0.0.370" }
+intern = { package = "ra_ap_intern", version = "=0.0.370" }
+paths = { package = "ra_ap_paths", version = "=0.0.370" }
+span = { package = "ra_ap_span", version = "=0.0.370" }
+vfs = { package = "ra_ap_vfs", version = "=0.0.370" }
+load-cargo = { package = "ra_ap_load-cargo", version = "=0.0.370", optional = true }
+project-model = { package = "ra_ap_project_model", version = "=0.0.370", optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+triomphe = "0.1.14"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1.7"
+wasm-bindgen = "=0.2.130"
+
+[patch.crates-io]
+ra_ap_paths = { path = "patches/ra_ap_paths" }
+ra_ap_vfs = { path = "patches/ra_ap_vfs" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

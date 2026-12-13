@@ -20,6 +20,7 @@ tasks:
       - task: env
       - task: deps
       - task: sandbox:build
+      - task: analyzer:build
       # Infra is up and migrated before any pane starts, so the server and queue never see a missing schema.
       - task: migrate
       - docker compose up -d --build --wait runner
@@ -28,7 +29,7 @@ tasks:
 
   e2e:
     desc: 'End-to-end browser tests (Playwright, in Google Chrome) against the whole stack. Reuses a running `task dev` unless CI is set.'
-    deps: [sandbox:build, infra:up]
+    deps: [sandbox:build, analyzer:build, infra:up]
     cmds:
       - task: env
       - task: deps
@@ -45,13 +46,14 @@ tasks:
       - laravel migrate
 
   test:
-    desc: Run unit tests (app, protocol, runner)
+    desc: Run unit tests (app, protocol, runner, analyzer)
     deps: [infra:up]
     cmds:
       - cd app && cargo test
       - cd app && npm test
       - cd crates/protocol && cargo test --all-features
       - cd runner && cargo test
+      - cd crates/analyzer && cargo test --release
 
   # Keep in step with .github/workflows/ci.yml.
   ci:
@@ -61,6 +63,7 @@ tasks:
     cmds:
       - task: ci:app
       - task: ci:runner
+      - task: ci:analyzer
       - task: ci:image
       - task: e2e
 
@@ -92,13 +95,39 @@ tasks:
       - cd runner && cargo clippy --all-targets -- -D warnings
       - cd runner && cargo test
       - cd runner && cargo test --test sandbox --test worker -- --ignored
-      # One at a time: each analyzer takes up to 1.5 GB.
-      - cd runner && cargo test --test analyzer -- --ignored --test-threads=1
+
+  # rust-analyzer for the browser, natively and for wasm, with the tests over the built packs.
+  ci:analyzer:
+    deps: [analyzer:build]
+    dir: crates/analyzer
+    env:
+      CI: 'true'
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets --all-features -- -D warnings
+      - cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings
+      - cargo test --release -- --include-ignored
 
   ci:image:
     desc: Build the production web image, as CI's Image job does
     cmds:
       - docker build -f app/Dockerfile -t codebox-web:ci .
+
+  analyzer:build:
+    desc: 'Build the browser rust-analyzer (wasm module and source packs) into app/public/analyzer, when crates/analyzer or the sandbox project change'
+    sources:
+      - crates/analyzer/**/*
+      - exclude: crates/analyzer/target/**/*
+      - sandbox/Cargo.toml
+      - sandbox/Cargo.lock
+      - sandbox/src/**/*
+      - app/Dockerfile
+    status:
+      - test -f app/public/analyzer/manifest.json
+    cmds:
+      # Old content-hashed files would pile up otherwise.
+      - rm -rf app/public/analyzer
+      - docker build -f app/Dockerfile --target analyzer --output type=local,dest=app/public/analyzer .
 
   sandbox:build:
     desc: Build the sandbox image (toolchain + pre-compiled crates) when sandbox/ changes
@@ -116,6 +145,7 @@ tasks:
       - cd app && npm run check:fix
       - cd crates/protocol && cargo fmt
       - cd runner && cargo fmt
+      - cd crates/analyzer && cargo fmt
 
   infra:up:
     desc: Start local infrastructure (Postgres, NATS) in Docker

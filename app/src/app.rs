@@ -5,7 +5,6 @@ use crate::config::services::Nats;
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
-use crate::services::analyzers::Analyzers;
 use crate::services::runs::Runs;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -25,10 +24,6 @@ pub fn configure() -> ApplicationBuilder {
             app.singleton(async |app| {
                 let url = app.config().section::<Nats>().url.clone();
                 Ok(Runs::connect(&url).await?)
-            });
-            app.singleton(async |app| {
-                let url = app.config().section::<Nats>().url.clone();
-                Ok(Analyzers::connect(&url).await?)
             });
         })
         .with_middleware(|middleware, _| {

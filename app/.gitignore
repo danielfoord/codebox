@@ -13,6 +13,7 @@
 /.zed
 /bootstrap/ssr
 /node_modules
+/public/analyzer
 /public/build
 /public/hot
 /storage/framework/sessions/

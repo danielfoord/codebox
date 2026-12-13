@@ -349,11 +349,7 @@ async fn remove_all_removes_every_container_of_its_runner_and_no_others() {
     let (mine, theirs) = (sandbox(), sandbox());
     // Forgotten, as a runner that stops forgets them: nothing removes them on drop.
     std::mem::forget(mine.start(Channel::Stable).await.unwrap());
-    std::mem::forget(
-        mine.start_analyzer(Channel::Stable, Duration::from_secs(60))
-            .await
-            .unwrap(),
-    );
+    std::mem::forget(mine.start(Channel::Nightly).await.unwrap());
     std::mem::forget(theirs.start(Channel::Stable).await.unwrap());
     assert_eq!(containers(&mine.owner), 2);
 

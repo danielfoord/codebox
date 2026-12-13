@@ -1,0 +1,4 @@
+# rust-analyzer recurses deeply, past wasm's default 1 MiB stack. The browser has no threads to drop
+# syntax trees on, so they're dropped inline (`no_salsa_async_drops`).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=16777216", "--cfg", "no_salsa_async_drops"]

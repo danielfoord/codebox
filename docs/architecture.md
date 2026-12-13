@@ -20,7 +20,8 @@ Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issue
 - **Frontend: Inertia + Svelte 5.** The server owns routing, handlers, validation and props, and Svelte only renders pages and components. There's no separate JSON API and no client router; the run endpoints below are the one exception, because live output doesn't fit a page visit. The Rust starter ships React, so it was swapped by hand.
 - **Execution: self-hosted sandbox** (runner + docker + gVisor) rather than proxying play.rust-lang.org. This gives full control over crates and limits.
 - **Run pipeline: NATS JetStream + SSE.** Web never calls the runner directly. It publishes a job to a work queue and streams the run's events back to the browser over server-sent events. See [Run pipeline](#run-pipeline).
-- **Not Laravel's queues or broadcasting.** A run needs a job handed to a worker, its output streamed to the browser in order with replay after a reconnect, and a cancel that reaches the one worker running it; rust-analyzer needs a live two-way channel. Laravel's queue covers only the hand-off (and its database driver polls). Broadcasting goes through Reverb, which serves only development locally and is a managed Laravel Cloud service in production, delivers through queued jobs that can arrive out of order, and keeps no history to replay. Neither can signal a job in progress. NATS does all four in one small self-hosted service. It also keeps the runner, which holds the Docker socket (root on the host), a separate binary: a Laravel queue worker is the app itself, with the database credentials and app key alongside.
+- **Not Laravel's queues or broadcasting.** A run needs a job handed to a worker, its output streamed to the browser in order with replay after a reconnect, and a cancel that reaches the one worker running it; Laravel's queue covers only the hand-off (and its database driver polls). Broadcasting goes through Reverb, which serves only development locally and is a managed Laravel Cloud service in production, delivers through queued jobs that can arrive out of order, and keeps no history to replay. Neither can signal a job in progress. NATS does all three in one small self-hosted service. It also keeps the runner, which holds the Docker socket (root on the host), a separate binary: a Laravel queue worker is the app itself, with the database credentials and app key alongside.
+- **A fixed resource budget.** The server's cost has a ceiling that doesn't grow with visitors: nothing starts a process per visitor or session, and work that can happen in the browser does (rust-analyzer, see *Code intelligence*). Under more load than the budget covers, the service degrades (runs queue, then are refused with 429) rather than growing.
 - **Persistence: immutable snapshots** with short share IDs, plus fork. Sharing and forking never need an account. Accounts are planned for saving projects to come back to; the `users` table from the starter is kept for them (see *Data model*).
 - **Hosting: Oracle Cloud Always Free Ampere A1 VM** (4 OCPU / 24 GB, arm64), because sandboxed compilation needs a VM and free PaaS tiers can't run it. Fallback: Hetzner CAX11 (~€4/mo) with the same compose stack.
 
@@ -180,81 +181,62 @@ Output is batched (flushed every ~50 ms or 4 KiB) to keep the message count down
 
 ## Code intelligence (rust-analyzer)
 
-Completions, hover, signature help, go-to-definition and inline diagnostics come from a real rust-analyzer, one per editor session, running in a sandbox container like a run's. The browser speaks LSP over a WebSocket; web relays it through NATS to the runner that owns the container. Web still never touches docker, and the runner still listens on nothing.
+Completions, hover, signature help, go-to-definition and inline diagnostics come from a real rust-analyzer, compiled to WebAssembly and running in a Web Worker in the visitor's own tab. The server only serves static files: rust-analyzer costs it no process, memory or CPU per visitor, so it scales with the CDN-able bytes, not with sessions.
 
 ```mermaid
 flowchart LR
-    browser["Monaco + LSP client"]
-    web["web<br/>WebSocket relay"]
-    nats[["NATS core<br/>lsp.{session}.*"]]
-    runner["runner<br/>analyzer pool"]
-    ra["analyzer container<br/>gVisor, no network<br/>rust-analyzer on stdio"]
+    editor["Monaco + LSP client<br/>analyzer.svelte.ts"]
+    worker["Web Worker<br/>rust-analyzer (wasm)"]
+    files[("public/analyzer/<br/>module, crate graph,<br/>source packs")]
 
-    browser -- "ws: /analyzer/{channel}<br/>one JSON-RPC message per frame" --> web
-    web -- "lsp.start (request)<br/>lsp.{session}.in" --> nats
-    runner -- "lsp.{session}.out<br/>lsp.{session}.alive" --> nats
-    runner -- "docker exec -i" --> ra
+    editor -- "postMessage<br/>one JSON-RPC message each" --> worker
+    worker -- "fetch once, then cached" --> files
 ```
 
-Measured in the sandbox image (runc, 1 CPU): loading and indexing the allowlisted crates (2.3 M lines) takes 8–12 s and ~1.07 GB; once indexed, a completion takes 0.02–0.12 s.
+### What ships
+
+`crates/analyzer` builds two things (`task analyzer:build`, the `analyzer` stage of `app/Dockerfile`):
+
+- **The module**: rust-analyzer's `ra_ap_*` crates and a small language server over them (`src/server.rs`), compiled to `wasm32-unknown-unknown` with wasm-bindgen bindings (`src/wasm.rs`). The browser has no threads, file system or clock, so it builds with `--cfg no_salsa_async_drops` and a 16 MiB stack, applies changes without timing them, and two `ra_ap` crates carry one-line patches (`crates/analyzer/patches/README.md`).
+- **The packs**: `extract` loads the sandbox's project exactly as rust-analyzer does (build scripts run, so `include!(concat!(env!("OUT_DIR"), ...))` works), on the sandbox's toolchain, and writes the crate graph (`graph-*.json`: crates, cfgs, env, dependencies) and one pack of sources per library: the standard library and each crate. Only files a crate's module tree reaches are kept, and build machine paths become virtual ones (`/rustlib`, `/registry`, `/playground`).
+
+Every file is named by a hash of its content, and `manifest.json` names the current ones, so everything but the manifest caches for good. A first visit downloads about 8 MB compressed for the standard library alone (4.6 MB of it the module), 12 MB with every crate; Caddy marks the hashed files immutable, so later visits download nothing. On the VM's 10 TB a month of free egress, that is a million first visits.
 
 ### Decisions
 
 | Question | Decision | Why |
 |---|---|---|
-| Where the WebSocket ends | **web**: `GET /analyzer/{channel}` takes hyper's `OnUpgrade` and runs tokio-tungstenite on it | Laravel's own WebSockets are Reverb: the Pusher protocol, server-to-browser broadcasts, and managed hosting in production. LSP needs a raw two-way socket, and Laravel for Rust serves connections with upgrades enabled. The runner can't take it: it has no inbound port, by design. |
-| How web reaches the analyzer | **NATS core** subjects, not JetStream | LSP traffic is live and worthless after the fact; a lost session is restarted, not replayed. Runners stay horizontally scalable and inbound-free. |
-| Browser client | **Our own**: a small JSON-RPC connection and the LSP types the editor uses (`resources/js/lib/analyzer.ts`), registering Monaco providers (`analyzer-monaco.ts`). No new dependencies | `monaco-languageclient` needs `monaco-editor` replaced with `@codingame/monaco-vscode-editor-api` (an npm override of the whole editor), which puts our Monarch grammar, themes and bundle size at risk for five features. |
-| Who speaks for the client | **The runner** sends `initialize`, declares the client's capabilities and answers `workspace/configuration` | A warm analyzer is initialized before anyone asks for it, so the runner answers the browser's `initialize` with the stored result. Owning the settings also means a browser can't point `check.overrideCommand` at an arbitrary program. |
-| What the analyzer sees | The image's `/playground` workspace. Sources travel through LSP (`didOpen`/`didChange`/`didClose`), and the runner writes them to `src/` before passing on each `didSave` | The image owns `Cargo.toml` (see *Sandbox*), so every session has the same dependency graph and only sources need syncing. rust-analyzer resolves `mod` declarations against files it only knows through `didOpen`, but `cargo check` reads the disk. |
-| Check command | **clippy**, on the image's own `target/` | The image already ran clippy, so the first check is warm (a cold `cargo check` doubled the time to ready). Each container has its own copy of `target/`, so checks never contend with runs. |
-| Start-up | **A warm pool**: each runner keeps indexed analyzers ready | Every session's workspace is identical, so an analyzer indexed ahead of time is interchangeable. A container serves one session and is then destroyed, never reused. |
-| Channel | The analyzer runs on the session's channel (stable or nightly), with `rust-analyzer` and `rust-src` installed for both toolchains | A stable analyzer flags nightly feature gates as errors (E0554). Only stable has a warm pool; nightly sessions start cold. |
+| Where rust-analyzer runs | **In the browser** | The first design ran one rust-analyzer per editor session in a sandbox container: 1.5 GB each, six per runner. That's a server cost that grows with visitors, which Codebox can't afford (see *Decisions*). In the browser the cost is the visitor's, and the service has nothing to run out of. |
+| Which crates load | The standard library, plus the allowlisted crates the project's `Cargo.toml` lists (`dependencyNames` in `cargo.ts`), with what they depend on | Loading all of them takes about twice as long and twice the memory. A changed dependency list reloads rust-analyzer 1.5 s after `Cargo.toml` settles; the packs come from the browser's cache. |
+| Proc macros | **Not expanded.** Proc-macro crates load (so `#[derive(Serialize)]` resolves) and report expansion as disabled, which the server doesn't show | Expanding means running native code. Without it rust-analyzer can't see derived impls; `disable_experimental` keeps that from turning into false errors (*`Serialize` is not implemented*). |
+| Toolchain | Stable's standard library for both channels | The packs come from one toolchain. Nightly-only APIs may show as unknown; runs and builds are unaffected. |
+| `cargo check` | None | It needs a compiler. rust-analyzer's own diagnostics (type mismatches, unresolved names, missing modules, and so on) cover what the editor shows; the full compiler runs with Build and Run. |
+| Browser client | **Our own**: a small JSON-RPC connection and the LSP types the editor uses (`resources/js/lib/analyzer.ts`), registering Monaco providers (`analyzer-monaco.ts`). No new dependencies | `monaco-languageclient` needs `monaco-editor` replaced with `@codingame/monaco-vscode-editor-api`, which puts our Monarch grammar, themes and bundle size at risk for five features. |
 
-### Session lifecycle
+### Lifecycle
 
-1. **Start.** The editor opens the socket on its first focus or edit, not on page load, and shows *rust-analyzer starting…* in the status bar. Web creates an unguessable session id, subscribes to the session's subjects, and sends `lsp.start {session, channel}` as a NATS request to the `analyzers` queue group. A runner with a free slot subscribes too, replies `started`, and claims a warm analyzer or starts one; a full runner refuses, and web asks again, up to three times.
-2. **Sync.** The client sends `initialize`, which the runner answers, then `didOpen` for every `src/**/*.rs` file, `didChange` (the whole text) on every edit, and `didOpen`/`didClose` as files come and go. The client diffs the workspace against what it has sent, so typing, rustfmt, new files and resets all take the same path. Monaco's model URIs (`file:///src/main.rs`) map to `file:///playground/src/main.rs`. *rust-analyzer indexing…* turns into *rust-analyzer ready* when rust-analyzer reports itself quiescent (`experimental/serverStatus`); a warm analyzer's status is replayed at once.
-3. **Relay.** Each WebSocket text frame is one JSON-RPC message. Web forwards frames to `lsp.{session}.in` and `lsp.{session}.out` to the socket without reading them. The runner turns them into LSP's stdio framing (`Content-Length`) and back.
-4. **Diagnostics.** rust-analyzer's own diagnostics arrive as you type. The client sends `didSave` after 1.5 s without edits (and once after opening); the runner writes the sources to the container and passes it on, and rust-analyzer runs clippy, whose errors (type mismatches among them) arrive as more diagnostics.
-5. **Stop.** On the first of: the socket closes; 10 min without a message from the browser; 2 h total. The runner removes the container and refills the pool.
+1. **Start.** The editor starts the worker on its first focus or edit, not on page load, and shows *rust-analyzer loading…*. The worker fetches the manifest, the module and the packs the project needs, and builds rust-analyzer's database; messages sent meanwhile wait (`AnalyzerHost`).
+2. **Sync.** The client sends `initialize`, then `didOpen` for every `src/**/*.rs` file, `didChange` (the whole text) on every edit, and `didOpen`/`didClose` as files come and go. The client diffs the workspace against what it has sent, so typing, rustfmt, new files and resets all take the same path. Files are `file:///playground/src/...` to rust-analyzer.
+3. **Diagnostics.** 200 ms after changes settle the worker publishes diagnostics for every open file, with the version they describe; the client drops any for text that has since changed. The first ones index the standard library and crates, after which `experimental/serverStatus` says quiescent and the status bar shows *rust-analyzer ready*.
+4. **Stop.** When the editor goes away the worker is terminated, and its memory with it.
 
-### Liveness and limits
-
-- The runner publishes `lsp.{session}.alive` every 10 s from the moment it accepts a session, launch included. Web closes the socket with `lost` if it hears nothing for 30 s. The runner stops a session whose browser has been silent past the idle limit, so a crashed web can't leak analyzers.
-- **Per container:** 1.5 GB memory (the index alone is ~1.07 GB), 1 CPU, no network, gVisor, otherwise the same caps as a run.
-- **Containers end with their runner.** Every container carries the label `codebox.runner=<RUNNER_NAME>`. After its jobs drain on shutdown, the runner removes all of its own and waits for docker to finish: dropping a container only starts a `docker rm`, which dies with the runner's process. On startup it removes any its name left behind (a kill, an OOM, a reboot). Runners sharing a Docker daemon need different names.
-- **Per runner:** `RUNNER_ANALYZERS` sessions (default 6) plus `RUNNER_ANALYZER_POOL` warm ones (default 1). On the 24 GB VM that is about 10 GB alongside two runs.
-- **Per socket:** 1 MiB per message (NATS's default `max_payload`, less headroom) and 100 messages a second (a keystroke sends a change and a completion request, and cancellations besides). **Per address:** 2 open sessions.
-- The socket only accepts our own `Origin`: browsers don't apply CORS or CSRF protection to WebSockets.
-
-### What it executes
-
-rust-analyzer runs build scripts and proc macros, but only those of the allowlisted crates, pre-built into the image. A project can't add its own: only `src/**/*.rs` reaches the sandbox and the image's manifest is used, so there is no `build.rs` and no proc-macro crate of the user's. Clippy compiles user code but never runs it. The container is still gVisor-isolated with no network, as if it did.
+Measured in Chrome on an M-series Mac: loading and indexing the standard library alone takes about 5 s and 350 MB; with five crates 9 s and 600 MB; with all fifteen 11 s and 700 MB. Then an edit's diagnostics take a few milliseconds and a completion about 0.1 s. At 4× CPU throttling (a slow phone) the first take about 20 s.
 
 ### Failure modes
 
-Every way a session ends is catalogued, like run failures: `AnalyzerFailure` in `crates/protocol`, sent as the reason of a WebSocket close with code 4000 (the application range), and worded for people by `analyzerMessages` in the client. The editor keeps working without the analyzer in all of them.
+Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). The editor keeps working without rust-analyzer in all of them.
 
 | Reason | When | Client |
 |---|---|---|
-| `capacity` | No runner had a free slot after three asks | *rust-analyzer is busy right now*; tries again on activity, a minute later at the earliest |
-| `idle` | 10 min without a message | Quietly off; restarts on the next focus or edit |
-| `lifetime` | 2 h total | Quietly off; restarts on the next focus or edit |
-| `crashed` | rust-analyzer exited, was OOM-killed, or didn't start | *rust-analyzer stopped*; one automatic restart, then a Restart button |
-| `lost` | No heartbeat for 30 s (the runner died) | Reconnects with backoff (2 s doubling to 60 s); files are re-sent |
-| `unavailable` | No runner answered, or NATS is unreachable from web | Reconnects with backoff |
-| `too_many_sessions` | The address already has 2 sessions open | A Restart button |
-| `over_limit` | A message over 1 MiB, or over 100 a second | A Restart button |
-
-A socket that drops without a reason (a deploy, the network) reconnects with backoff to a new session. A new session is cheap with the warm pool, so sessions aren't resumed.
+| `download` | A file failed to download (the network; a deploy between the manifest and the rest) | *Couldn't download rust-analyzer*; retries with backoff (2 s doubling to 60 s) |
+| `crashed` | rust-analyzer panicked or ran out of memory, or the worker failed | *rust-analyzer stopped*; one automatic restart, then a Restart button |
+| `unsupported` | The browser has no Web Workers or WebAssembly | Says so; a Restart button |
 
 ### Testing
 
-- **Runner integration** (`runner/tests/analyzer.rs`, Docker and NATS, gVisor in CI): through NATS, a session completes `std::coll`, hovers and goes to a definition in a file the analyzer only knows through `didOpen`, and reports clippy's type error after a save; a full runner refuses; a killed container ends the session as `crashed`.
-- **App** (`app/tests/analyzer.rs`): the relay against a fake runner over real NATS: messages pass both ways in order, the runner's reason closes the socket, a full runner is retried, no runner is `unavailable`, a silent one `lost`, an oversized message `over_limit` and stops the runner; requests that aren't upgrades, or come from another origin, are refused.
-- **Client** (`analyzer.test.ts`): close reasons, URIs, JSON-RPC routing and cancellation, sync (opens, changes, closes, the save delay) and the recovery table.
-- **E2E** (Playwright): a type error gets a squiggle, hovering a function shows its signature, and typing `std::coll` offers `collections`.
+- **Server** (`crates/analyzer/tests/server.rs`, native): JSON-RPC in and out. Without the standard library: capabilities and readiness, a type error with its document version, completion, hover, go-to-definition and signature help, modules as files come and go, UTF-16 positions. Over the built packs (`--include-ignored`): the standard library, and serde, serde_json and tokio with their derives and attributes raising no false errors.
+- **Client** (`analyzer.test.ts`, `cargo.test.ts`): URIs, JSON-RPC routing and cancellation, the worker's queueing, debounce and crash handling, sync (opens, changes, closes, reloads on new dependencies), the recovery table, and reading dependencies from `Cargo.toml`.
+- **E2E** (Playwright, the real worker): a type error gets a squiggle, hovering a function shows its signature, typing `std::coll` offers `collections`, every edit is seen, and a crate `Cargo.toml` lists is known.
 
 ## Sandbox
 
@@ -264,6 +246,7 @@ A socket that drops without a reason (a deploy, the network) reconnects with bac
 - **Container limits**: `--runtime runsc --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --memory-swap 1g --cpus 1 --ulimit fsize=100MiB --ulimit nofile=1024 --ulimit nproc=256`. Nothing is bind-mounted: source goes in as a tar stream on stdin, so the runner can itself run in a container against the host daemon.
 - **Process limit**: gVisor applies cgroup limits (memory, CPU, pids) to its own host process, not to the tasks inside the sandbox, so `--pids-limit` doesn't stop a fork bomb there. gVisor's kernel does enforce `RLIMIT_NPROC`, and per sandbox, so under `runsc` the runner sets `--ulimit nproc=256`. Under `runc` (local dev) it sets `--pids-limit 256` instead, because `RLIMIT_NPROC` counts a user's processes across the whole host.
 - **Time limits**: build 45 s, run 10 s, enforced per stage by the runner, which kills the container when a limit is hit.
+- **Containers end with their runner.** Every container carries the label `codebox.runner=<RUNNER_NAME>`. After its jobs drain on shutdown, the runner removes all of its own and waits for docker to finish: dropping a container only starts a `docker rm`, which dies with the runner's process. On startup it removes any its name left behind (a kill, an OOM, a reboot). Runners sharing a Docker daemon need different names.
 - **gVisor is enforced.** Docker only starts and manages the containers; the runtime is what isolates them. The default `runc` runs user code on the host kernel, so the runner refuses to start with any runtime other than `runsc` unless `RUNNER_ALLOW_INSECURE_RUNTIME=true`. Only the local compose file sets that, because gVisor is Linux only (#62). CI runs the sandbox and worker tests under `runsc` (#35).
 - **Project mapping**: a project is one Cargo package: `Cargo.toml` plus `.rs` modules under `src/`, `src/main.rs` required, at most 50 files and 256 KiB.
 
@@ -310,6 +293,7 @@ Every save creates a new snapshot ID, so links never change. A fork is a save un
 app/              Laravel for Rust app (Inertia + Svelte pages); see app/AGENTS.md
 runner/           Job worker: JetStream consumer + sandbox orchestration
 crates/protocol/  Shared job and event types, project validation, crate allowlist
+crates/analyzer/  rust-analyzer for the browser: wasm language server, and `extract`, which packs sources
 sandbox/          Job image: toolchain + pre-compiled allowlisted crates
 deploy/           Production docker compose, Caddyfile, deploy.sh
 docs/             This document

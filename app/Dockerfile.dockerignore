@@ -1,8 +1,11 @@
-# Context is the repo root; the image only needs app/, crates/ and sandbox/Cargo.toml.
+# Context is the repo root; the image only needs app/, crates/ and the sandbox's project.
 *
 !app
+!crates/analyzer
 !crates/protocol
 !sandbox/Cargo.toml
+!sandbox/Cargo.lock
+!sandbox/src
 
 app/.env
 app/.env.*
@@ -11,8 +14,11 @@ app/node_modules
 app/target
 app/public/build
 app/public/hot
+app/public/analyzer
 app/storage/logs/*
 app/storage/framework/sessions/*
 app/bootstrap/ssr
 app/.agents
 crates/protocol/target
+crates/analyzer/target
+crates/analyzer/.devbox

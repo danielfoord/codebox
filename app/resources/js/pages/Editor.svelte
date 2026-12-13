@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { untrack } from 'svelte';
     import { MediaQuery } from 'svelte/reactivity';
 
     import ChannelPicker from '../components/ChannelPicker.svelte';
@@ -59,14 +58,14 @@
     $effect(() => globalThis.localStorage?.setItem(CHANNEL_KEY, channel));
 
     // Starts on the first focus or edit in the editor (see MonacoEditor), not on page load.
-    const analyzer = new AnalyzerSession(() => workspace.files, untrack(() => channel));
-    $effect(() => analyzer.setChannel(channel));
+    // rust-analyzer runs in this tab, on the standard library's source whichever toolchain runs the code.
+    const analyzer = new AnalyzerSession(() => workspace.files);
     $effect(() => analyzer.sync());
     $effect(() => () => analyzer.stop());
     const analyzerStatus = $derived(
         {
             off: null,
-            starting: 'rust-analyzer starting…',
+            starting: 'rust-analyzer loading…',
             indexing: 'rust-analyzer indexing…',
             ready: 'rust-analyzer ready',
             ended: analyzer.failure ? analyzerMessages[analyzer.failure] : null,
