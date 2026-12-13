@@ -1,60 +1,127 @@
 // Loaded lazily by MonacoEditor.svelte so the editor bundle stays off the initial page load.
 import * as monaco from 'monaco-editor/editor';
 import 'monaco-editor/features/register.all';
-import 'monaco-editor/languages/definitions/rust/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 
+import { registerRust } from './rust';
 import { registerToml } from './toml';
 
 globalThis.MonacoEnvironment = {
     getWorker: () => new EditorWorker(),
 };
 
+registerRust(monaco);
 registerToml(monaco);
 
-// Codebox Dark: the syntax palette from the Brand page's color sheet, on the app's Ink surface.
-monaco.editor.defineTheme('codebox', {
-    base: 'vs-dark',
-    inherit: true,
-    rules: [
-        { token: '', foreground: 'e4e4e7' },
-        { token: 'keyword', foreground: 'f9a66c' },
-        { token: 'keyword.type', foreground: 'fcd34d' },
-        { token: 'type', foreground: 'fcd34d' },
-        { token: 'macro', foreground: 'f0abfc' },
-        { token: 'string', foreground: '86efac' },
-        { token: 'string.escape', foreground: 'c4b5fd' },
-        { token: 'number', foreground: 'c4b5fd' },
-        { token: 'comment', foreground: 'a1a1aa', fontStyle: 'italic' },
-        { token: 'identifier', foreground: 'e4e4e7' },
-        { token: 'delimiter', foreground: 'd4d4d8' },
-        { token: 'operator', foreground: 'd4d4d8' },
-    ],
-    colors: {
-        'editor.background': '#09090b',
-        'editor.foreground': '#e4e4e7',
-        'editor.lineHighlightBackground': '#131316',
-        'editor.lineHighlightBorder': '#00000000',
-        'editor.selectionBackground': '#f9731640',
-        'editor.inactiveSelectionBackground': '#f9731626',
-        'editorCursor.foreground': '#f97316',
-        'editorLineNumber.foreground': '#82828b',
-        'editorLineNumber.activeForeground': '#fafafa',
-        'editorGutter.background': '#09090b',
-        'editorIndentGuide.background1': '#27272a',
-        'editorWidget.background': '#18181b',
-        'editorWidget.border': '#3f3f46',
-        'editorSuggestWidget.background': '#18181b',
-        'editorSuggestWidget.border': '#3f3f46',
-        'editorSuggestWidget.selectedBackground': '#27272a',
-        'editorHoverWidget.background': '#18181b',
-        'editorHoverWidget.border': '#3f3f46',
-        'scrollbarSlider.background': '#3f3f4680',
-        'scrollbarSlider.hoverBackground': '#52525b99',
-        focusBorder: '#f97316',
-        // Plain brackets, as in the design; bracket-pair colouring stays off.
-        ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`editorBracketHighlight.foreground${n}`, '#d4d4d8'])),
-    },
-});
+/** One syntax palette per mode: the Brand page's colours for dark, and shades that pass 4.5:1 on white for light. */
+interface Palette {
+    background: string;
+    text: string;
+    punctuation: string;
+    comment: string;
+    keyword: string;
+    function: string;
+    string: string;
+    macro: string;
+    type: string;
+    number: string;
+    gutter: string;
+    gutterActive: string;
+    lineHighlight: string;
+    widget: string;
+    widgetBorder: string;
+    selected: string;
+}
+
+const dark: Palette = {
+    background: '#09090b',
+    text: '#e4e4e7',
+    punctuation: '#d4d4d8',
+    comment: '#a1a1aa',
+    keyword: '#f9a66c',
+    function: '#93c5fd',
+    string: '#86efac',
+    macro: '#f0abfc',
+    type: '#fcd34d',
+    number: '#c4b5fd',
+    gutter: '#82828b',
+    gutterActive: '#fafafa',
+    lineHighlight: '#131316',
+    widget: '#18181b',
+    widgetBorder: '#3f3f46',
+    selected: '#27272a',
+};
+
+const light: Palette = {
+    background: '#ffffff',
+    text: '#18181b',
+    punctuation: '#3f3f46',
+    comment: '#71717a',
+    keyword: '#c2410c',
+    function: '#1d4ed8',
+    string: '#15803d',
+    macro: '#a21caf',
+    type: '#a16207',
+    number: '#6d28d9',
+    gutter: '#71717a',
+    gutterActive: '#09090b',
+    lineHighlight: '#f4f4f5',
+    widget: '#ffffff',
+    widgetBorder: '#d4d4d8',
+    selected: '#e4e4e7',
+};
+
+function defineTheme(name: string, base: 'vs' | 'vs-dark', p: Palette): void {
+    const hex = (colour: string) => colour.slice(1);
+    monaco.editor.defineTheme(name, {
+        base,
+        inherit: true,
+        rules: [
+            { token: '', foreground: hex(p.text) },
+            { token: 'identifier', foreground: hex(p.text) },
+            { token: 'keyword', foreground: hex(p.keyword) },
+            { token: 'keyword.type', foreground: hex(p.type) },
+            { token: 'type', foreground: hex(p.type) },
+            { token: 'function', foreground: hex(p.function) },
+            { token: 'macro', foreground: hex(p.macro) },
+            { token: 'string', foreground: hex(p.string) },
+            { token: 'string.escape', foreground: hex(p.number) },
+            { token: 'number', foreground: hex(p.number) },
+            { token: 'comment', foreground: hex(p.comment), fontStyle: 'italic' },
+            { token: 'delimiter', foreground: hex(p.punctuation) },
+            { token: 'operator', foreground: hex(p.punctuation) },
+        ],
+        colors: {
+            'editor.background': p.background,
+            'editor.foreground': p.text,
+            'editor.lineHighlightBackground': p.lineHighlight,
+            'editor.lineHighlightBorder': '#00000000',
+            'editor.selectionBackground': '#f9731640',
+            'editor.inactiveSelectionBackground': '#f9731626',
+            'editorCursor.foreground': '#f97316',
+            'editorLineNumber.foreground': p.gutter,
+            'editorLineNumber.activeForeground': p.gutterActive,
+            'editorGutter.background': p.background,
+            'editorIndentGuide.background1': p.selected,
+            'editorWidget.background': p.widget,
+            'editorWidget.border': p.widgetBorder,
+            'editorSuggestWidget.background': p.widget,
+            'editorSuggestWidget.border': p.widgetBorder,
+            'editorSuggestWidget.selectedBackground': p.selected,
+            'editorHoverWidget.background': p.widget,
+            'editorHoverWidget.border': p.widgetBorder,
+            'scrollbarSlider.background': `${p.widgetBorder}80`,
+            'scrollbarSlider.hoverBackground': `${p.gutter}99`,
+            focusBorder: '#f97316',
+            // Plain brackets, as in the design; bracket-pair colouring stays off.
+            ...Object.fromEntries(
+                [1, 2, 3, 4, 5, 6].map((n) => [`editorBracketHighlight.foreground${n}`, p.punctuation]),
+            ),
+        },
+    });
+}
+
+defineTheme('codebox-dark', 'vs-dark', dark);
+defineTheme('codebox-light', 'vs', light);
 
 export { monaco };

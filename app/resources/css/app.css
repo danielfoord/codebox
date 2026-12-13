@@ -9,7 +9,14 @@
 @source not '../../storage';
 @source not '../../target';
 
-/* Brand tokens: see the "Codebox screens and branding" design (Brand page). */
+/* `dark:` follows the .dark class on <html>, which resources/js/lib/theme.svelte.ts manages. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Brand tokens: see the "Codebox screens and branding" design (Brand page). Components use the semantic
+ * tokens (surface, panel, line, fg, muted, ...), which are light here and switch to dark under .dark, so
+ * they rarely need a `dark:` variant. Every text token passes 4.5:1 on the surfaces it's used on.
+ */
 @theme {
     --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
     --font-display: 'Space Grotesk Variable', 'Inter Variable', ui-sans-serif, sans-serif;
@@ -18,11 +25,59 @@
     --color-ember: #f97316;
     --color-ember-deep: #c2410c;
     --color-ink: #09090b;
-    --color-panel: #0c0c0e;
     --color-paper: #fafaf9;
-    --color-gutter: #82828b;
+
+    /* Backgrounds: page and editor, side panels, buttons and menus, hover rows, selected rows. */
+    --color-surface: #ffffff;
+    --color-panel: #fafaf9;
+    --color-raised: #ffffff;
+    --color-subtle: #f4f4f5;
+    --color-hover: #e4e4e7;
+    /* Borders: dividers, and control outlines. */
+    --color-line: #e4e4e7;
+    --color-line-strong: #d4d4d8;
+    /* Text: headings and active items, body, secondary. */
+    --color-fg: #09090b;
+    --color-fg-soft: #27272a;
+    --color-muted: #52525b;
+    /* High-contrast fill for the one primary neutral button (Share), and text on it. */
+    --color-inverse: #09090b;
+    --color-on-inverse: #fafafa;
+
+    --color-accent: #c2410c;
+    --color-success: #047857;
+    --color-warning: #b45309;
+    --color-danger: #b91c1c;
+    --color-gutter: #71717a;
 }
 
-body {
-    background: var(--color-ink);
+@layer base {
+    :root {
+        color-scheme: light;
+    }
+
+    .dark {
+        color-scheme: dark;
+        --color-surface: #09090b;
+        --color-panel: #0c0c0e;
+        --color-raised: #18181b;
+        --color-subtle: #18181b;
+        --color-hover: #27272a;
+        --color-line: #27272a;
+        --color-line-strong: #3f3f46;
+        --color-fg: #fafafa;
+        --color-fg-soft: #e4e4e7;
+        --color-muted: #a1a1aa;
+        --color-inverse: #fafafa;
+        --color-on-inverse: #09090b;
+        --color-accent: #fdba74;
+        --color-success: #34d399;
+        --color-warning: #fbbf24;
+        --color-danger: #f87171;
+        --color-gutter: #82828b;
+    }
+
+    body {
+        background: var(--color-surface);
+    }
 }

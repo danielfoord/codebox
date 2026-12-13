@@ -2,6 +2,7 @@
     import type * as Monaco from 'monaco-editor/editor';
     import { onMount } from 'svelte';
 
+    import { theme } from '../lib/theme.svelte';
     import { languageFor, type ProjectFile, type Workspace } from '../lib/workspace.svelte';
 
     interface Props {
@@ -22,6 +23,8 @@
     const viewStates = new Map<string, Monaco.editor.ICodeEditorViewState | null>();
     let shown: string | null = null;
 
+    $effect(() => monaco?.editor.setTheme(theme.dark ? 'codebox-dark' : 'codebox-light'));
+
     onMount(() => {
         let destroyed = false;
         void import('../lib/monaco').then((module) => {
@@ -29,7 +32,7 @@
             monaco = module.monaco;
             editor = monaco.editor.create(container, {
                 model: null,
-                theme: 'codebox',
+                theme: theme.dark ? 'codebox-dark' : 'codebox-light',
                 automaticLayout: true,
                 fontSize: 14,
                 lineHeight: 24,
@@ -120,8 +123,8 @@
 <div class="relative h-full w-full">
     <div bind:this={container} class="h-full w-full"></div>
     {#if !monaco}
-        <p class="absolute inset-0 grid place-items-center text-sm text-zinc-500">Loading editor…</p>
+        <p class="absolute inset-0 grid place-items-center text-sm text-muted">Loading editor…</p>
     {:else if !workspace.active}
-        <p class="absolute inset-0 grid place-items-center text-sm text-zinc-500">Open a file from the explorer</p>
+        <p class="absolute inset-0 grid place-items-center text-sm text-muted">Open a file from the explorer</p>
     {/if}
 </div>

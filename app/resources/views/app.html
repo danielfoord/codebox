@@ -3,14 +3,25 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="theme-color" content="#09090b">
+        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+        <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
+        <script>
+            // Applies the colour theme before first paint, so a dark page never flashes light. Keep in step with
+            // resources/js/lib/theme.svelte.ts, which takes over once the app loads.
+            (function () {
+                var choice = null;
+                try { choice = localStorage.getItem('codebox.theme'); } catch (error) {}
+                var dark = choice === 'dark' || (choice !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+                document.documentElement.classList.toggle('dark', dark);
+            })();
+        </script>
         <meta name="description" content="Write, run and share real Rust projects in your browser. Free, open source, nothing to install.">
         <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 
         {{ vite("resources/js/app.ts", "resources/js/pages/" ~ page.component ~ ".svelte") }}
         {{ inertia_head }}
     </head>
-    <body class="bg-ink text-zinc-200 antialiased">
+    <body class="bg-surface text-fg-soft antialiased">
         {{ inertia }}
     </body>
 </html>

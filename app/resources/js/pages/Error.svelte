@@ -1,5 +1,6 @@
 <script lang="ts">
     import Logo from '../components/Logo.svelte';
+    import ThemeToggle from '../components/ThemeToggle.svelte';
 
     interface Props {
         error: {
@@ -32,13 +33,16 @@
     <title>{title} · Codebox</title>
 </svelte:head>
 
-<div class="flex min-h-dvh flex-col bg-ink px-6 text-zinc-200">
-    <header class="py-5"><a href="/" aria-label="Codebox home"><Logo /></a></header>
+<div class="flex min-h-dvh flex-col bg-surface px-6 text-fg-soft">
+    <header class="flex items-center justify-between py-5">
+        <a href="/" aria-label="Codebox home"><Logo /></a>
+        <ThemeToggle class="size-9" />
+    </header>
     <main class="flex flex-1 items-center justify-center pb-24">
-        <div class="w-full max-w-md rounded-2xl border border-zinc-800 bg-panel p-8">
-            <p class="font-mono text-sm font-medium text-orange-300">{error.status}</p>
-            <h1 class="mt-2 font-display text-[28px] leading-tight font-semibold tracking-[-0.02em] text-zinc-50">{title}</h1>
-            <p class="mt-3 leading-relaxed text-zinc-400">{body}</p>
+        <div class="w-full max-w-md rounded-2xl border border-line bg-panel p-8">
+            <p class="font-mono text-sm font-medium text-accent">{error.status}</p>
+            <h1 class="mt-2 font-display text-[28px] leading-tight font-semibold tracking-[-0.02em] text-fg">{title}</h1>
+            <p class="mt-3 leading-relaxed text-muted">{body}</p>
             <a
                 href="/"
                 class="mt-6 inline-flex h-10 items-center rounded-lg bg-ember-deep px-4 text-sm font-semibold text-white hover:bg-orange-600"

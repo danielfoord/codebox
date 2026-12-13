@@ -48,7 +48,7 @@
     aria-valuemin={min}
     aria-valuemax={max}
     class={[
-        'shrink-0 bg-zinc-800 transition-colors hover:bg-orange-500/60 focus-visible:bg-orange-500/60 focus-visible:outline-none',
+        'shrink-0 bg-line transition-colors hover:bg-orange-500/60 focus-visible:bg-orange-500/60 focus-visible:outline-none',
         orientation === 'vertical' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize',
     ]}
     onpointerdown={start}

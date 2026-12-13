@@ -9,7 +9,7 @@
 </script>
 
 <!-- The mark: a prompt in a box. Geometry from the Brand page's construction sheet. -->
-<span class="inline-flex items-center gap-2.5 text-zinc-50">
+<span class="inline-flex items-center gap-2.5 text-fg">
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
         <rect x="2" y="2" width="44" height="44" rx="12" fill="#f97316" />
         <path
