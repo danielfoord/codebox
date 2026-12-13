@@ -3,16 +3,16 @@ import { expect, type Page } from '@playwright/test';
 const CARGO_TOML = '[package]\nname = "playground"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\n';
 
 /**
- * Opens a new project; with `main`, as if the visitor had left that src/main.rs as an unsaved draft. Seeding
+ * Opens a new project; with `main` (and optionally `cargo`), as if the visitor had left that src/main.rs as an unsaved draft. Seeding
  * the draft beats typing: Monaco's select-all shortcut never reaches it in headless Chrome on macOS. The draft is
  * written once per tab, so a reload behaves as it would for a visitor.
  */
-export async function openEditor(page: Page, main?: string): Promise<void> {
+export async function openEditor(page: Page, main?: string, cargo: string = CARGO_TOML): Promise<void> {
     if (main !== undefined) {
         const draft = {
             files: [
                 { path: 'src/main.rs', content: main },
-                { path: 'Cargo.toml', content: CARGO_TOML },
+                { path: 'Cargo.toml', content: cargo },
             ],
             tabs: ['src/main.rs'],
             active: 'src/main.rs',
@@ -50,4 +50,6 @@ export async function finishedStatus(page: Page): Promise<string> {
     return (await page.getByRole('status').textContent())?.trim() ?? '';
 }
 
-export const output = (page: Page) => page.locator('section[aria-label="Output"] pre');
+/** The output panel, and the run's output (the transcript) inside it. */
+export const panel = (page: Page) => page.locator('section[aria-label="Output"]');
+export const output = (page: Page) => panel(page).locator('pre');
