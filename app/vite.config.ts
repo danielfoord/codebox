@@ -8,6 +8,13 @@ export default defineConfig({
     lint: {
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
+        rules: {
+            // Name the shape instead: a named interface, annotated where the data enters.
+            'typescript/no-restricted-types': [
+                'error',
+                { types: { unknown: 'Don’t use `unknown`: declare a named interface or type for the value instead.' } },
+            ],
+        },
     },
     fmt: {
         printWidth: 120,
