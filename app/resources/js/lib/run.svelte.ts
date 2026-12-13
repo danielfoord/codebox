@@ -33,24 +33,6 @@ export type Failure =
     | { reason: 'unreachable' }
     | { reason: 'refused'; detail: string | null };
 
-/** Every failure's wording for people. A `Record`, so a new reason can't ship without it. */
-const failureMessages: Record<Failure['reason'], string> = {
-    sandbox_start: 'The sandbox failed to start. Try again.',
-    sandbox_crashed: 'The sandbox failed while running your code. Try again.',
-    unpack: 'Your project couldn’t be unpacked in the sandbox. Try again.',
-    format_unreadable: 'rustfmt ran, but its output couldn’t be read back. Try again.',
-    queue_full: 'Too many runs are waiting. Try again in a moment.',
-    queue_unavailable: 'Runs are unavailable right now. Try again shortly.',
-    no_report: 'The run didn’t report back in time.',
-    invalid_job: 'The runner rejected this project. Try again.',
-    unreachable: 'Couldn’t reach the server. Check your connection and try again.',
-    refused: 'The run was refused.',
-};
-
-export function failureMessage(failure: Failure): string {
-    return (failure.reason === 'refused' && failure.detail) || failureMessages[failure.reason];
-}
-
 /** The server-sent event name a run's events arrive under: `RUN_EVENT` in app/src/http/handlers/runs.rs. */
 export const RUN_EVENT = 'run';
 
@@ -63,12 +45,18 @@ export type RunEvent =
     | Exited
     | { type: 'failed'; reason: ServerFailure };
 
-/** A failure the browser records itself, alongside the server's events. */
-type LocalFailure = { type: 'failed' } & Failure;
+/** What the browser records itself, alongside the server's events: its own failures, and its connection. */
+export type LocalEvent =
+    | ({ type: 'failed' } & Failure)
+    | { type: 'reconnecting' }
+    /** The event stream is back; `after` is the id of the last event before it dropped, empty if none came. */
+    | { type: 'resumed'; after: string };
 
 export interface Chunk {
     stream: OutputStream;
     data: string;
+    /** A line from the editor itself, not the program: where the output resumed after a dropped connection. */
+    notice?: true;
 }
 
 export type Phase = 'idle' | 'submitting' | 'queued' | Stage | 'finished';
@@ -83,16 +71,26 @@ export interface RunState {
     formatted: number | null;
     /** Why the run couldn't start or didn't finish (validation, queue full, platform failure). */
     failure: Failure | null;
+    /** The event stream dropped and the browser is reconnecting; the run carries on in the sandbox. */
+    reconnecting: boolean;
 }
 
-export const idle: RunState = { phase: 'idle', mode: null, chunks: [], exit: null, formatted: null, failure: null };
+export const idle: RunState = {
+    phase: 'idle',
+    mode: null,
+    chunks: [],
+    exit: null,
+    formatted: null,
+    failure: null,
+    reconnecting: false,
+};
 
-export function isFinal(event: RunEvent | LocalFailure): boolean {
+export function isFinal(event: RunEvent | LocalEvent): boolean {
     return event.type === 'exited' || event.type === 'failed';
 }
 
 /** Applies one event to a run's state. Pure, so the panel's behaviour is unit-tested without a server. */
-export function reduce(state: RunState, event: RunEvent | LocalFailure): RunState {
+export function reduce(state: RunState, event: RunEvent | LocalEvent): RunState {
     switch (event.type) {
         case 'queued':
             return { ...state, phase: 'queued' };
@@ -101,7 +99,7 @@ export function reduce(state: RunState, event: RunEvent | LocalFailure): RunStat
         case 'output': {
             const last = state.chunks.at(-1);
             const chunks =
-                last?.stream === event.stream
+                last?.stream === event.stream && !last.notice
                     ? [...state.chunks.slice(0, -1), { stream: event.stream, data: last.data + event.data }]
                     : [...state.chunks, { stream: event.stream, data: event.data }];
             return { ...state, chunks };
@@ -112,13 +110,35 @@ export function reduce(state: RunState, event: RunEvent | LocalFailure): RunStat
             return { ...state, phase: 'finished', exit: event };
         case 'failed': {
             const { type: _, ...failure } = event;
-            return { ...state, phase: 'finished', failure };
+            return { ...state, phase: 'finished', failure, reconnecting: false };
+        }
+        case 'reconnecting':
+            return { ...state, reconnecting: true };
+        case 'resumed': {
+            const where = event.after ? ` after event ${event.after}` : '';
+            const notice: Chunk = { stream: 'stdout', data: `· · · resumed${where}\n`, notice: true };
+            return { ...state, reconnecting: false, chunks: [...state.chunks, notice] };
         }
     }
 }
 
+/** The status word for a run that failed: whether the code ran at all, as the States board words it. */
+const failureStatus: Record<Failure['reason'], string> = {
+    queue_full: 'Busy',
+    queue_unavailable: 'Not run',
+    unreachable: 'Not run',
+    refused: 'Not run',
+    sandbox_start: 'Not run',
+    invalid_job: 'Not run',
+    unpack: 'Not run',
+    sandbox_crashed: 'Failed',
+    format_unreadable: 'Failed',
+    no_report: 'Failed',
+};
+
 /** A one-line summary of how the run ended, or what it's doing. */
 export function describe(state: RunState): string {
+    if (state.reconnecting && state.phase !== 'finished') return 'Reconnecting…';
     switch (state.phase) {
         case 'idle':
             return '';
@@ -133,7 +153,7 @@ export function describe(state: RunState): string {
             return state.mode === 'test' ? 'Testing…' : 'Running…';
         case 'finished': {
             const exit = state.exit;
-            if (!exit) return 'Failed';
+            if (!exit) return state.failure ? failureStatus[state.failure.reason] : 'Failed';
             const seconds = `${(exit.duration_ms / 1000).toFixed(1)}s`;
             if (exit.cancelled) return `Stopped after ${seconds}`;
             if (exit.timed_out)
@@ -160,10 +180,11 @@ export type Tone = 'neutral' | 'progress' | 'success' | 'warning' | 'danger';
 
 /** How the status line is coloured: always alongside describe()'s words, never instead of them. */
 export function tone(state: RunState): Tone {
-    if (state.phase === 'idle') return 'neutral';
+    if (state.phase === 'idle' || state.reconnecting) return 'neutral';
     if (state.phase !== 'finished') return 'progress';
     const exit = state.exit;
-    if (!exit) return 'danger';
+    // A busy queue isn't an error: nothing went wrong, and trying again soon works.
+    if (!exit) return state.failure?.reason === 'queue_full' ? 'progress' : 'danger';
     if (exit.cancelled) return 'neutral';
     if (exit.timed_out || exit.code !== 0) return 'danger';
     return state.mode === 'clippy' && clippyWarnings(state) > 0 ? 'warning' : 'success';
@@ -194,6 +215,23 @@ interface Queued {
 /** The body of a refused `POST /runs`: StoreError's message, from app/src/http/handlers/runs.rs. */
 interface Refusal {
     message?: string;
+}
+
+const TOO_MANY_REQUESTS = 429;
+const SERVICE_UNAVAILABLE = 503;
+
+/**
+ * Why `POST /runs` turned a run down, by status: StoreError's in app/src/http/handlers/runs.rs. A full queue is
+ * 429 and unavailable runs 503; anything else (422) is the project's own problem, with the server's reason.
+ */
+async function refused(response: Response): Promise<LocalEvent> {
+    if (response.status === TOO_MANY_REQUESTS) return { type: 'failed', reason: 'queue_full' };
+    if (response.status === SERVICE_UNAVAILABLE) return { type: 'failed', reason: 'queue_unavailable' };
+    const detail = await response
+        .json()
+        .then((body: Refusal) => body.message ?? null)
+        .catch(() => null);
+    return { type: 'failed', reason: 'refused', detail };
 }
 
 async function post(url: string, body?: NewRun): Promise<Response> {
@@ -233,11 +271,7 @@ export class RunSession {
             return;
         }
         if (!response.ok) {
-            const detail = await response
-                .json()
-                .then((body: Refusal) => body.message ?? null)
-                .catch(() => null);
-            this.state = reduce(this.state, { type: 'failed', reason: 'refused', detail });
+            this.state = reduce(this.state, await refused(response));
             return;
         }
 
@@ -248,8 +282,21 @@ export class RunSession {
         // server resumes where it left off.
         const source = new EventSource(`/runs/${id}/events`);
         this.#source = source;
+        let lastEvent = '';
+        source.addEventListener('error', () => {
+            if (this.#id !== id || !this.busy) return;
+            if (source.readyState === EventSource.CONNECTING) {
+                this.state = reduce(this.state, { type: 'reconnecting' });
+            } else {
+                // The server answered with an error rather than the stream: EventSource gives up for good.
+                this.state = reduce(this.state, { type: 'failed', reason: 'unreachable' });
+                this.#close();
+            }
+        });
         source.addEventListener(RUN_EVENT, (message: MessageEvent<string>) => {
             if (this.#id !== id) return;
+            if (this.state.reconnecting) this.state = reduce(this.state, { type: 'resumed', after: lastEvent });
+            lastEvent = message.lastEventId;
             const event: RunEvent = JSON.parse(message.data);
             this.state = reduce(this.state, event);
             if (event.type === 'formatted') onformatted?.(event.files);

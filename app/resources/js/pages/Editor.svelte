@@ -206,7 +206,7 @@
                 style:height={phone.current ? null : `${panelHeight}px`}
                 aria-label="Output"
             >
-                <OutputPanel run={run.state} onclear={() => run.clear()} />
+                <OutputPanel run={run.state} onclear={() => run.clear()} onretry={() => run.state.mode && start(run.state.mode)} />
             </section>
         </main>
     </div>

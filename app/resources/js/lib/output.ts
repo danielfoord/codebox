@@ -89,8 +89,10 @@ export class Transcript {
             this.#reset();
         }
         for (let index = this.#index; index < chunks.length; index++) {
-            const { stream, data } = chunks[index];
-            this.#add(stream, index === this.#index ? data.slice(this.#offset) : data);
+            const { stream, data, notice } = chunks[index];
+            const unread = index === this.#index ? data.slice(this.#offset) : data;
+            if (notice) this.#note(unread);
+            else this.#add(stream, unread);
         }
         if (chunks.length > 0) {
             this.#index = chunks.length - 1;
@@ -107,6 +109,12 @@ export class Transcript {
         this.#previous = undefined;
         this.#open = { stdout: null, stderr: null };
         this.#level = null;
+    }
+
+    /** The editor's own line, such as where output resumed: muted, and apart from the program's lines. */
+    #note(text: string): void {
+        if (text === '') return;
+        this.#lines.push({ stream: 'stdout', text: text.trimEnd(), kind: 'context', partial: false });
     }
 
     #add(stream: OutputStream, data: string): void {

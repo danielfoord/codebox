@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { editorText, finishedStatus, openEditor, output, shortcut } from './editor';
+import { editorText, finishedStatus, openEditor, output, panel, shortcut } from './editor';
 
 /** A colour token as the browser computes it, e.g. `rgb(252, 165, 165)`. */
 async function token(page: Page, name: string): Promise<string> {
@@ -22,7 +22,7 @@ test('opens a new project', async ({ page }) => {
     }
     await expect(page.locator('aside').getByText('3 of 50 files')).toBeVisible();
     await expect(page.getByText('Rust stable · edition 2024')).toBeVisible();
-    await expect(output(page)).toContainText('Run your project to see its output here.');
+    await expect(panel(page)).toContainText('Run your project to see its output here.');
 });
 
 test('runs the project', async ({ page }) => {
