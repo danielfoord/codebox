@@ -1,4 +1,5 @@
 use std::process::Stdio;
+use std::time::Duration;
 
 use codebox_protocol::{Channel, Project};
 use tokio::process::{Child, Command};
@@ -19,6 +20,8 @@ pub enum Step {
     Format,
     /// Writes `src/` to stdout as a tar stream.
     Export,
+    /// rust-analyzer, speaking LSP on stdin and stdout, for an analyzer session.
+    Analyzer,
 }
 
 impl Step {
@@ -32,6 +35,7 @@ impl Step {
             Step::Clippy => "clippy",
             Step::Format => "format",
             Step::Export => "export",
+            Step::Analyzer => "analyzer",
         }
     }
 }
@@ -44,6 +48,12 @@ pub enum StartError {
     Refused { stderr: String },
 }
 
+const JOB_CONTAINER_PREFIX: &str = "codebox-job";
+const ANALYZER_CONTAINER_PREFIX: &str = "codebox-analyzer";
+const JOB_MEMORY: &str = "1g";
+/// rust-analyzer's index of the allowlisted crates alone takes about 1.07 GB.
+const ANALYZER_MEMORY: &str = "1536m";
+
 #[derive(Debug, Clone)]
 pub struct Sandbox {
     pub image: String,
@@ -55,8 +65,36 @@ impl Sandbox {
     /// Starts an idle job container for `channel`. Stages then run inside it with [`Container::exec`],
     /// and inherit the channel from its environment.
     pub async fn start(&self, channel: Channel) -> Result<Container, StartError> {
+        self.launch(JOB_CONTAINER_PREFIX, channel, JOB_MEMORY, None)
+            .await
+    }
+
+    /// Starts an idle container for an analyzer session, which outlives any job: it stays up for
+    /// `lifetime` (a backstop: the runner removes it when the session ends) and has room for
+    /// rust-analyzer's index.
+    pub async fn start_analyzer(
+        &self,
+        channel: Channel,
+        lifetime: Duration,
+    ) -> Result<Container, StartError> {
+        self.launch(
+            ANALYZER_CONTAINER_PREFIX,
+            channel,
+            ANALYZER_MEMORY,
+            Some(lifetime),
+        )
+        .await
+    }
+
+    async fn launch(
+        &self,
+        prefix: &str,
+        channel: Channel,
+        memory: &str,
+        lifetime: Option<Duration>,
+    ) -> Result<Container, StartError> {
         let container = Container {
-            name: format!("codebox-job-{}", uuid::Uuid::new_v4()),
+            name: format!("{prefix}-{}", uuid::Uuid::new_v4()),
         };
         let mut command = Command::new("docker");
         command
@@ -64,7 +102,7 @@ impl Sandbox {
             .args(["--runtime", &self.runtime])
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
-            .args(["--memory", "1g", "--memory-swap", "1g", "--cpus", "1"])
+            .args(["--memory", memory, "--memory-swap", memory, "--cpus", "1"])
             .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
             .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
         if self.runtime == GVISOR_RUNTIME {
@@ -76,11 +114,12 @@ impl Sandbox {
             // host; the pids cgroup is per container.
             command.args(["--pids-limit", "256"]);
         }
-        let output = command
-            .arg(&self.image)
-            .stdin(Stdio::null())
-            .output()
-            .await?;
+        command.arg(&self.image);
+        if let Some(lifetime) = lifetime {
+            // In place of the image's short `sleep`.
+            command.args(["sleep", &lifetime.as_secs().to_string()]);
+        }
+        let output = command.stdin(Stdio::null()).output().await?;
         if output.status.success() {
             Ok(container)
         } else {

@@ -92,6 +92,8 @@ tasks:
       - cd runner && cargo clippy --all-targets -- -D warnings
       - cd runner && cargo test
       - cd runner && cargo test --test sandbox --test worker -- --ignored
+      # One at a time: the crash test kills analyzer containers.
+      - cd runner && cargo test --test analyzer -- --ignored --test-threads=1
 
   ci:image:
     desc: Build the production web image, as CI's Image job does

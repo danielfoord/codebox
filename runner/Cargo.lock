@@ -135,6 +135,7 @@ dependencies = [
  "async-nats",
  "codebox-protocol",
  "futures",
+ "serde",
  "serde_json",
  "tar",
  "thiserror",

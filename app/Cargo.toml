@@ -13,12 +13,15 @@ name = "app"
 async-nats = "0.53.0"
 codebox-protocol = { path = "../crates/protocol", features = ["jetstream"] }
 futures = "0.3.34"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tokio-tungstenite = "0.30"
 tracing = "0.1"
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.

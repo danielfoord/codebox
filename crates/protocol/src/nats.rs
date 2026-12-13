@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::analyzer::SessionId;
 use crate::messages::RunId;
 
 /// Work queue of pending jobs.
@@ -31,6 +32,46 @@ pub fn events_subject(run: &RunId) -> String {
 /// Core NATS (not stored): only a runner holding the job is listening.
 pub fn cancel_subject(run: &RunId) -> String {
     format!("runs.{run}.cancel")
+}
+
+/// Web asks for an analyzer session here, as a request to the [`ANALYZERS_QUEUE_GROUP`].
+pub const ANALYZER_START_SUBJECT: &str = "lsp.start";
+/// Every runner answers start requests in this group, so each request reaches one runner.
+pub const ANALYZERS_QUEUE_GROUP: &str = "analyzers";
+/// How often a runner says a session is alive, on its `alive` subject.
+pub const ANALYZER_HEARTBEAT: Duration = Duration::from_secs(10);
+/// Web gives up on a session whose runner has been silent this long.
+pub const ANALYZER_LOST_AFTER: Duration = Duration::from_secs(30);
+/// A runner ends a session whose browser has sent nothing for this long.
+pub const ANALYZER_IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// No session lasts longer than this; the browser starts a fresh one.
+pub const ANALYZER_LIFETIME: Duration = Duration::from_secs(2 * 60 * 60);
+/// The largest LSP message relayed either way: NATS's default `max_payload` (1 MiB), less room for headers.
+pub const ANALYZER_MAX_MESSAGE_BYTES: usize = 1024 * 1024 - 4096;
+
+/// Browser to rust-analyzer: one JSON-RPC message per NATS message. Core NATS: a lost session restarts.
+pub fn lsp_in_subject(session: &SessionId) -> String {
+    format!("lsp.{session}.in")
+}
+
+/// rust-analyzer to browser.
+pub fn lsp_out_subject(session: &SessionId) -> String {
+    format!("lsp.{session}.out")
+}
+
+/// The runner's heartbeat for a session.
+pub fn lsp_alive_subject(session: &SessionId) -> String {
+    format!("lsp.{session}.alive")
+}
+
+/// The runner says why a session ended (`SessionEnded`).
+pub fn lsp_ended_subject(session: &SessionId) -> String {
+    format!("lsp.{session}.ended")
+}
+
+/// Web says the browser went away; the runner stops the session.
+pub fn lsp_close_subject(session: &SessionId) -> String {
+    format!("lsp.{session}.close")
 }
 
 #[cfg(feature = "jetstream")]

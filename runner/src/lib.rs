@@ -1,6 +1,7 @@
 //! Runs Codebox jobs: pulls them from NATS JetStream, executes them in gVisor sandbox containers, and
 //! streams their events back. See docs/architecture.md, *Run pipeline*.
 
+pub mod analyzer;
 pub mod job;
 pub mod output;
 pub mod sandbox;

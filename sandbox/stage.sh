@@ -18,7 +18,7 @@ case "${SANDBOX_CHANNEL:-stable}" in
         ;;
 esac
 
-case "${1:?usage: sandbox-stage extract|build|run|test-build|test|clippy|format|export}" in
+case "${1:?usage: sandbox-stage extract|build|run|test-build|test|clippy|format|export|analyzer}" in
     extract)
         # Reads the project's src/ directory as a tar stream on stdin.
         # -m stamps files with the current time: cargo rebuilds by mtime, and the pre-built target/ is newer than
@@ -35,6 +35,9 @@ case "${1:?usage: sandbox-stage extract|build|run|test-build|test|clippy|format|
     format) exec cargo fmt ;;
     # Writes src/ as a tar stream to stdout: how the formatted sources get back to the runner.
     export) exec tar -c -f - -C src . ;;
+    # An analyzer session: rust-analyzer speaking LSP on stdin and stdout, for as long as the session lasts.
+    # Its check command is clippy, which the image has already run, so its first check is warm.
+    analyzer) exec rust-analyzer ;;
     *)
         echo "unknown stage: $1" >&2
         exit 2

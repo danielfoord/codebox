@@ -2,16 +2,19 @@
     import type * as Monaco from 'monaco-editor/editor';
     import { onMount } from 'svelte';
 
+    import type { AnalyzerSession } from '../lib/analyzer.svelte';
     import { theme } from '../lib/theme.svelte';
     import { languageFor, type ProjectFile, type Workspace } from '../lib/workspace.svelte';
 
     interface Props {
         workspace: Workspace;
+        /** Code intelligence; the editor works without it. */
+        analyzer?: AnalyzerSession;
         /** The cursor's 1-based line and column, for the status bar. */
         cursor?: { line: number; column: number };
     }
 
-    let { workspace, cursor = $bindable({ line: 1, column: 1 }) }: Props = $props();
+    let { workspace, analyzer, cursor = $bindable({ line: 1, column: 1 }) }: Props = $props();
 
     let container: HTMLDivElement;
     let monaco = $state<typeof Monaco | null>(null);
@@ -24,6 +27,21 @@
     let shown: string | null = null;
 
     $effect(() => monaco?.editor.setTheme(theme.dark ? 'codebox-dark' : 'codebox-light'));
+
+    $effect(() => {
+        if (!monaco || !editor || !analyzer) return;
+        const session = analyzer;
+        const loaded = { monaco, editor };
+        let binding: Monaco.IDisposable | null = null;
+        let disposed = false;
+        void import('../lib/analyzer-monaco').then(({ bindAnalyzer }) => {
+            if (!disposed) binding = bindAnalyzer(loaded.monaco, loaded.editor, session, (path) => workspace.open(path));
+        });
+        return () => {
+            disposed = true;
+            binding?.dispose();
+        };
+    });
 
     onMount(() => {
         let destroyed = false;
