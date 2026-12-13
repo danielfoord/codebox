@@ -1,6 +1,6 @@
 use std::process::Stdio;
 
-use codebox_protocol::Project;
+use codebox_protocol::{Channel, Project};
 use tokio::process::{Child, Command};
 
 #[derive(Debug, Clone)]
@@ -11,8 +11,9 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
-    /// Starts an idle job container. Stages then run inside it with [`Container::exec`].
-    pub async fn start(&self) -> std::io::Result<Container> {
+    /// Starts an idle job container for `channel`. Stages then run inside it with [`Container::exec`],
+    /// and inherit the channel from its environment.
+    pub async fn start(&self, channel: Channel) -> std::io::Result<Container> {
         let container = Container {
             name: format!("codebox-job-{}", uuid::Uuid::new_v4()),
         };
@@ -23,7 +24,8 @@ impl Sandbox {
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
             .args(["--memory", "1g", "--memory-swap", "1g", "--cpus", "1"])
-            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"]);
+            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
+            .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
         if self.runtime == "runsc" {
             // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
             // so --pids-limit doesn't bound them. Its kernel does enforce RLIMIT_NPROC, per sandbox.

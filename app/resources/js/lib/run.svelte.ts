@@ -1,6 +1,7 @@
 import type { ProjectFile } from './workspace.svelte';
 
 export type Mode = 'run' | 'build' | 'test' | 'clippy' | 'format';
+export type Channel = 'stable' | 'nightly';
 export type Stage = 'building' | 'running';
 export type OutputStream = 'stdout' | 'stderr';
 
@@ -126,8 +127,9 @@ function csrfToken(): string {
 }
 
 /** Body of `POST /runs`. */
-interface NewRun {
+export interface NewRun {
     mode: Mode;
+    channel: Channel;
     files: ProjectFile[];
 }
 
@@ -164,14 +166,14 @@ export class RunSession {
     }
 
     /** `onformatted` receives rustfmt's changed files in format mode. */
-    async start(mode: Mode, files: ProjectFile[], onformatted?: (files: ProjectFile[]) => void): Promise<void> {
+    async start(run: NewRun, onformatted?: (files: ProjectFile[]) => void): Promise<void> {
         if (this.busy) return;
         this.#close();
-        this.state = { ...idle, phase: 'submitting', mode };
+        this.state = { ...idle, phase: 'submitting', mode: run.mode };
 
         let response: Response;
         try {
-            response = await post('/runs', { mode, files });
+            response = await post('/runs', run);
         } catch {
             this.state = reduce(this.state, { type: 'failed', message: "Couldn't reach the server." });
             return;

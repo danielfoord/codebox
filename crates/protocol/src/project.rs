@@ -49,6 +49,25 @@ impl Mode {
     }
 }
 
+/// The Rust toolchain a job builds with. The sandbox image pins both: see sandbox/Dockerfile.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    #[default]
+    Stable,
+    /// A dated nightly, so `#![feature(...)]` works.
+    Nightly,
+}
+
+impl Channel {
+    pub fn as_arg(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable",
+            Channel::Nightly => "nightly",
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InvalidProject {
     #[error("a project can hold at most {MAX_FILES} files")]

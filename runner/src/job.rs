@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use codebox_protocol::{File, Mode, OutputStream, Project, RunEvent, Stage};
+use codebox_protocol::{Channel, File, Mode, OutputStream, Project, RunEvent, Stage};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -35,11 +35,12 @@ pub async fn run_job(
     sandbox: &Sandbox,
     project: &Project,
     mode: Mode,
+    channel: Channel,
     events: mpsc::Sender<RunEvent>,
     cancel: impl Future<Output = ()>,
 ) -> RunEvent {
     let started = Instant::now();
-    let container = match sandbox.start().await {
+    let container = match sandbox.start(channel).await {
         Ok(container) => container,
         Err(error) => {
             tracing::error!(%error, "sandbox failed to start");

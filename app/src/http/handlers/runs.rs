@@ -1,6 +1,6 @@
 //! `POST /runs`, `GET /runs/{run}/events` and `POST /runs/{run}/cancel`.
 
-use codebox_protocol::{File, Mode, RunEvent, RunId};
+use codebox_protocol::{Channel, File, Mode, RunEvent, RunId};
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -10,6 +10,8 @@ use crate::services::runs::{FOLLOW_DEADLINE, Runs, SubmitError};
 #[derive(serde::Deserialize)]
 pub struct NewRun {
     pub mode: Mode,
+    #[serde(default)]
+    pub channel: Channel,
     pub files: Vec<File>,
 }
 
@@ -19,7 +21,7 @@ pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(Sta
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let input: NewRun = serde_json::from_slice(body)
         .map_err(|error| laravel::abort_with(422, format!("Invalid run request: {error}")))?;
-    match runs.submit(input.mode, input.files).await {
+    match runs.submit(input.mode, input.channel, input.files).await {
         Ok(run_id) => Ok((StatusCode::ACCEPTED, Json(json!({ "run_id": run_id })))),
         Err(error @ SubmitError::Invalid(_)) => Err(laravel::abort_with(422, error.to_string())),
         Err(error @ SubmitError::QueueFull) => Err(laravel::abort_with(429, error.to_string())),

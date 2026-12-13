@@ -5,7 +5,7 @@ mod support;
 
 use std::time::Duration;
 
-use codebox_protocol::{Mode, Project, RunEvent, Stage};
+use codebox_protocol::{Channel, Mode, Project, RunEvent, Stage};
 use codebox_runner::job::{RUN_LIMIT, run_job};
 use codebox_runner::output::OUTPUT_LIMIT;
 use support::{Run, files, sandbox};
@@ -17,6 +17,7 @@ use tokio::time::Instant;
 /// seconds on a busy CI machine.
 async fn run_until(
     mode: Mode,
+    channel: Channel,
     sources: &[(&str, &str)],
     cancel_after_running: Option<Duration>,
 ) -> Run {
@@ -52,7 +53,7 @@ async fn run_until(
             }
         }
     };
-    let last = run_job(&sandbox(), &project, mode, sender.clone(), cancel).await;
+    let last = run_job(&sandbox(), &project, mode, channel, sender.clone(), cancel).await;
     let finished_at = started.elapsed();
     sender.send(last).await.unwrap();
     drop(sender);
@@ -64,7 +65,7 @@ async fn run_until(
 }
 
 async fn run(mode: Mode, sources: &[(&str, &str)]) -> Run {
-    run_until(mode, sources, None).await
+    run_until(mode, Channel::Stable, sources, None).await
 }
 
 async fn run_main(main: &str) -> Run {
@@ -131,6 +132,31 @@ async fn reports_compile_errors_and_skips_running() {
     assert!(run.stderr().contains("error[E0308]"), "{}", run.stderr());
 }
 
+// `test` (the built-in bench harness crate) is a long-standing unstable feature.
+const FEATURE_GATED: &str = "#![feature(test)]\nextern crate test;\nfn main() { println!(\"{}\", serde_json::json!(test::black_box(true))); }\n";
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn nightly_allows_feature_gates_with_allowlisted_crates() {
+    let run = run_until(
+        Mode::Run,
+        Channel::Nightly,
+        &[("src/main.rs", FEATURE_GATED)],
+        None,
+    )
+    .await;
+    assert_eq!(run.exit().code, Some(0), "{}", run.stderr());
+    assert_eq!(run.stdout(), "true\n");
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn stable_rejects_feature_gates() {
+    let run = run(Mode::Build, &[("src/main.rs", FEATURE_GATED)]).await;
+    assert_ne!(run.exit().code, Some(0));
+    assert!(run.stderr().contains("error[E0554]"), "{}", run.stderr());
+}
+
 #[tokio::test]
 #[ignore = "needs Docker and the sandbox image"]
 async fn runs_tests() {
@@ -169,6 +195,7 @@ async fn streams_output_while_the_program_runs() {
 async fn cancels_on_request() {
     let run = run_until(
         Mode::Run,
+        Channel::Stable,
         &[(
             "src/main.rs",
             "fn main() { loop { std::hint::spin_loop(); } }",

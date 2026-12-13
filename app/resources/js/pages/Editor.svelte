@@ -8,7 +8,7 @@
     import MonacoEditor from '../components/MonacoEditor.svelte';
     import OutputPanel from '../components/OutputPanel.svelte';
     import Splitter from '../components/Splitter.svelte';
-    import { RunSession, type Mode } from '../lib/run.svelte';
+    import { RunSession, type Channel, type Mode } from '../lib/run.svelte';
     import { Workspace, type ProjectFile } from '../lib/workspace.svelte';
 
     interface Props {
@@ -47,10 +47,15 @@
 
     const run = new RunSession();
 
+    // The toolchain is a browser preference until snapshots can store it.
+    const CHANNEL_KEY = 'codebox.channel';
+    let channel = $state<Channel>(globalThis.localStorage?.getItem(CHANNEL_KEY) === 'nightly' ? 'nightly' : 'stable');
+    $effect(() => globalThis.localStorage?.setItem(CHANNEL_KEY, channel));
+
     function start(mode: Mode) {
         const files = $state.snapshot(workspace.files);
         view = 'output';
-        void run.start(mode, files, (formatted) => workspace.applyEdits(formatted, files));
+        void run.start({ mode, channel, files }, (formatted) => workspace.applyEdits(formatted, files));
     }
 
     // Ctrl/Cmd+Enter runs and Shift+Alt+F formats, from anywhere. Handled while capturing, before Monaco
@@ -103,6 +108,7 @@
                     <Icon name="run" size={12} />Run
                 </button>
             {/if}
+            {@render channelPicker('h-[34px]', 'max-md:hidden')}
             {#each tools as tool (tool.mode)}
                 <button
                     type="button"
@@ -151,6 +157,7 @@
                     <MonacoEditor {workspace} bind:cursor />
                 </div>
                 <div class="flex shrink-0 gap-2 overflow-x-auto border-t border-zinc-800 px-3 py-2.5 md:hidden">
+                    {@render channelPicker('h-11', '')}
                     {#each tools as tool (tool.mode)}
                         <button type="button" class="{secondary} h-11 shrink-0 px-3.5" disabled={run.busy} onclick={() => start(tool.mode)}
                             >{tool.label}</button
@@ -180,7 +187,7 @@
     </div>
 
     <footer class="flex h-7 shrink-0 items-center gap-5 border-t border-zinc-800 bg-panel px-4 text-xs text-zinc-400 max-md:hidden">
-        <span>Rust stable{#if edition}{` · edition ${edition}`}{/if}</span>
+        <span>Rust {channel}{#if edition}{` · edition ${edition}`}{/if}</span>
         <span class="ml-auto">Sandboxed · no network</span>
         <span class="tabular-nums">Ln {cursor.line}, Col {cursor.column}</span>
     </footer>
@@ -238,3 +245,19 @@
         <div class="min-h-0 flex-1"><FileTree {workspace} /></div>
     </div>
 </div>
+
+{#snippet channelPicker(height: string, visibility: string)}
+    <span class="relative flex shrink-0 {visibility}">
+        <select
+            class="{secondary} {height} cursor-pointer appearance-none pr-8"
+            aria-label="Rust toolchain"
+            title="Rust toolchain: nightly allows #![feature(...)]"
+            disabled={run.busy}
+            bind:value={channel}
+        >
+            <option value="stable">Stable</option>
+            <option value="nightly">Nightly</option>
+        </select>
+        <span class="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400"><Icon name="chevron" size={14} /></span>
+    </span>
+{/snippet}
