@@ -1,14 +1,15 @@
 // Loaded lazily by MonacoEditor.svelte so the editor bundle stays off the initial page load.
 import * as monaco from 'monaco-editor/editor';
 import 'monaco-editor/features/register.all';
-import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
+import editorWorker from 'monaco-editor/editor/editor.worker?worker&url';
 
 import '../../css/monaco.css';
 import { registerRust } from './rust';
 import { registerToml } from './toml';
+import { moduleWorker } from './worker';
 
 globalThis.MonacoEnvironment = {
-    getWorker: () => new EditorWorker(),
+    getWorker: () => moduleWorker(new URL(editorWorker, import.meta.url)),
 };
 
 registerRust(monaco);

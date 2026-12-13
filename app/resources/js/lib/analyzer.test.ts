@@ -367,6 +367,24 @@ group('AnalyzerSession', () => {
         expect(session.stuck).toBe(true);
     });
 
+    it('fails, rather than loading forever, when the browser refuses the worker', () => {
+        let attempts = 0;
+        session = new AnalyzerSession(
+            () => files,
+            () => {
+                attempts++;
+                throw new DOMException('cannot be accessed from origin', 'SecurityError');
+            },
+            () => true,
+        );
+        session.wake();
+        expect(session.phase).toBe('ended');
+        expect(session.failure).toBe('crashed');
+        vi.advanceTimersByTime(2000);
+        expect(attempts).toBe(2);
+        expect(session.stuck).toBe(true);
+    });
+
     it('stops the worker when the editor goes away', async () => {
         const current = await start();
         session.stop();
