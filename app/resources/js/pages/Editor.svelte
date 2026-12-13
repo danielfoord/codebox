@@ -60,8 +60,7 @@
     // Starts on the first focus or edit in the editor (see MonacoEditor), not on page load.
     // rust-analyzer runs in this tab, on the standard library's source whichever toolchain runs the code.
     const analyzer = new AnalyzerSession(() => workspace.files);
-    $effect(() => analyzer.sync());
-    $effect(() => () => analyzer.stop());
+    $effect(() => () => analyzer.dispose());
     const analyzerStatus = $derived(
         {
             off: null,
