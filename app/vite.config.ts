@@ -51,6 +51,8 @@ export default defineConfig({
             { extends: true, test: { name: 'unit', include: [UNIT_TESTS], exclude: [BROWSER_TESTS] } },
             {
                 extends: true,
+                // Bundled before the first test, not discovered mid-run: a reload then would break the run.
+                optimizeDeps: { include: ['bits-ui'] },
                 test: {
                     name: 'browser',
                     include: [BROWSER_TESTS],
