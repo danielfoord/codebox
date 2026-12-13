@@ -8,6 +8,8 @@
 @source not '../../src';
 @source not '../../storage';
 @source not '../../target';
+/* The word turns up in the code (`contents`), and the utility would flatten Monaco's own `.contents` element. */
+@source not inline('contents');
 
 /* `dark:` follows the .dark class on <html>, which resources/js/lib/theme.svelte.ts manages. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -49,6 +51,13 @@
     --color-warning: #b45309;
     --color-danger: #b91c1c;
     --color-gutter: #71717a;
+    /* rustc diagnostics in the output panel: in dark mode, lighter shades of danger and warning that read well as text. */
+    --color-danger-text: #b91c1c;
+    --color-warning-text: #b45309;
+
+    /* Floating layers (menus, dialogs, editor popups) are the only things with a shadow. */
+    --color-shadow: rgb(9 9 11 / 0.12);
+    --shadow-float: 0 16px 40px var(--color-shadow);
 }
 
 @layer base {
@@ -75,6 +84,9 @@
         --color-warning: #fbbf24;
         --color-danger: #f87171;
         --color-gutter: #82828b;
+        --color-danger-text: #fca5a5;
+        --color-warning-text: #fcd34d;
+        --color-shadow: rgb(0 0 0 / 0.5);
     }
 
     body {

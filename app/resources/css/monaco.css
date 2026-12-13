@@ -1,0 +1,162 @@
+/*
+ * Monaco's popups as the design draws them (the editor's analyzer screen): rust-analyzer's completions,
+ * their docs, hovers and signature help. Colours come from the Monaco themes in resources/js/lib/monaco.ts;
+ * shape, type and the kind glyphs are here. Loaded with Monaco; Monaco's own styles
+ * load after these, so every rule starts at :root to outrank the one it replaces.
+ */
+
+:root .monaco-editor .suggest-widget,
+:root .monaco-editor .suggest-details,
+:root .monaco-editor .monaco-resizable-hover,
+:root .monaco-editor .parameter-hints-widget {
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+    /* Code reads as typed, as in the editor (fontLigatures: false): `->` stays two characters. */
+    font-variant-ligatures: none;
+}
+
+:root .monaco-editor .suggest-widget {
+    overflow: hidden;
+}
+
+:root .monaco-editor .suggest-widget .monaco-list,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row {
+    border-radius: 0;
+}
+
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row {
+    padding-right: 12px;
+}
+
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents {
+    padding-left: 12px;
+}
+
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main > .right > .details-label {
+    font-size: inherit;
+    color: var(--color-muted);
+}
+
+/* Kind glyphs in place of codicons: one character in the code font, coloured by kind (symbolIcon.*). */
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon {
+    width: 1ch;
+    margin-right: 10px;
+    font: 500 13px var(--font-mono);
+}
+
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon::before {
+    font: inherit;
+    content: '·';
+}
+
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-function::before,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-method::before,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-constructor::before {
+    content: 'ƒ';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-module::before {
+    content: 'm';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-struct::before,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-class::before {
+    content: 's';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-enum::before {
+    content: 'e';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-enum-member::before {
+    content: 'v';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-interface::before,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-type-parameter::before {
+    content: 't';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-variable::before,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-field::before,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-property::before {
+    content: 'x';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-constant::before {
+    content: 'c';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-keyword::before {
+    content: 'k';
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon-symbol-snippet::before {
+    content: '#';
+}
+
+/* Colour by kind, the selected row too (as in the design), so these outrank Monaco's selected-icon colour. */
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-function,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-method,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-constructor {
+    color: var(--vscode-symbolIcon-functionForeground);
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-module,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-constant {
+    color: var(--vscode-symbolIcon-moduleForeground);
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-struct,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-class,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-enum,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-enum-member,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-interface,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-type-parameter {
+    color: var(--vscode-symbolIcon-structForeground);
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-keyword {
+    color: var(--vscode-symbolIcon-keywordForeground);
+}
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-variable,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-field,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-property,
+:root .monaco-editor .suggest-widget .monaco-list .monaco-list-row .suggest-icon.codicon.codicon-symbol-snippet {
+    color: var(--color-muted);
+}
+
+/* The footer: who's suggesting and how to accept, in place of Monaco's action buttons. */
+:root .monaco-editor .suggest-widget .suggest-status-bar {
+    align-items: center;
+    padding: 0 12px;
+    border-top-color: var(--vscode-editorSuggestWidget-border);
+    font: 11px var(--font-sans);
+    color: var(--color-muted);
+}
+:root .monaco-editor .suggest-widget .suggest-status-bar > * {
+    display: none;
+}
+:root .monaco-editor .suggest-widget .suggest-status-bar::before {
+    content: 'rust-analyzer · Tab to accept';
+}
+
+/* Docs: the signature in the code font, then prose. */
+:root .monaco-editor .suggest-details > .monaco-scrollable-element > .body > .header > .type {
+    padding: 10px 12px 0;
+    font: 13px/20px var(--font-mono);
+    /* After `font`, which resets it. */
+    font-variant-ligatures: none;
+    color: var(--vscode-editor-foreground);
+    opacity: 1;
+}
+:root .monaco-editor .suggest-details > .monaco-scrollable-element > .body > .docs,
+:root .monaco-editor .monaco-hover .hover-contents:not(.code-hover-contents),
+:root .monaco-editor .parameter-hints-widget .docs {
+    font: 13px/1.5 var(--font-sans);
+    color: var(--color-fg-soft);
+}
+:root .monaco-editor .suggest-details > .monaco-scrollable-element > .body > .docs {
+    padding: 6px 12px 10px;
+}
+:root .monaco-editor .suggest-details code,
+:root .monaco-editor .monaco-hover code,
+:root .monaco-editor .parameter-hints-widget code {
+    padding: 0;
+    font-family: var(--font-mono);
+    color: var(--color-accent);
+    background: none;
+}
+:root .monaco-editor .monaco-hover pre code,
+:root .monaco-editor .suggest-details pre code,
+:root .monaco-editor .parameter-hints-widget pre code {
+    color: inherit;
+}

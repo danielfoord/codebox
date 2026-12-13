@@ -3,6 +3,7 @@ import * as monaco from 'monaco-editor/editor';
 import 'monaco-editor/features/register.all';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 
+import '../../css/monaco.css';
 import { registerRust } from './rust';
 import { registerToml } from './toml';
 
@@ -108,6 +109,18 @@ function defineTheme(name: string, base: 'vs' | 'vs-dark', p: Palette): void {
             'editorSuggestWidget.background': p.widget,
             'editorSuggestWidget.border': p.widgetBorder,
             'editorSuggestWidget.selectedBackground': p.selected,
+            'editorSuggestWidget.foreground': p.punctuation,
+            'editorSuggestWidget.selectedForeground': p.gutterActive,
+            'editorSuggestWidget.focusHighlightForeground': p.gutterActive,
+            'editorSuggestWidget.highlightForeground': p.gutterActive,
+            'list.focusOutline': '#00000000',
+            'editorSuggestWidget.focusOutline': '#00000000',
+            // Completion kind glyphs (resources/css/monaco.css), in the syntax colours: ƒ like a function, m like
+            // the design's module.
+            'symbolIcon.functionForeground': p.function,
+            'symbolIcon.moduleForeground': p.number,
+            'symbolIcon.structForeground': p.type,
+            'symbolIcon.keywordForeground': p.keyword,
             'editorHoverWidget.background': p.widget,
             'editorHoverWidget.border': p.widgetBorder,
             'scrollbarSlider.background': `${p.widgetBorder}80`,

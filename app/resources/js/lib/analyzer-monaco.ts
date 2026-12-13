@@ -23,6 +23,8 @@ const MARKER_OWNER = 'rust-analyzer';
 const COMPLETION_TRIGGERS = [':', '.', "'", '('];
 const SIGNATURE_TRIGGERS = ['(', ','];
 const SNIPPET_FORMAT = 2;
+/** How long to wait for Monaco to show the suggestion list before opening its docs. */
+const DOCS_WAIT_FRAMES = 10;
 
 /** LSP's completion kinds (1-based) by the name Monaco gives the same kind. */
 const COMPLETION_KINDS = [
@@ -100,7 +102,8 @@ export function bindAnalyzer(
     const suggestion = (item: CompletionItem, fallback: Monaco.IRange): Monaco.languages.CompletionItem => {
         const kind = COMPLETION_KINDS[(item.kind ?? 1) - 1] ?? 'Text';
         const converted: Monaco.languages.CompletionItem = {
-            label: item.label,
+            // The detail (a signature, a type) sits at the row's right, as in the design.
+            label: { label: item.label, description: item.detail },
             kind: monaco.languages.CompletionItemKind[kind],
             detail: item.detail,
             documentation: markdown(item.documentation),
@@ -146,6 +149,21 @@ export function bindAnalyzer(
         for (const model of monaco.editor.getModels()) monaco.editor.setModelMarkers(model, MARKER_OWNER, []);
     };
 
+    // The design shows a suggestion's docs under the list from the start; Monaco keeps them closed until asked
+    // (Ctrl+Space). Open them once, the first time a suggestion has some; after that Monaco remembers the
+    // person's choice.
+    let docsOpened = false;
+    const openDocs = (frames = DOCS_WAIT_FRAMES) => {
+        if (docsOpened || frames === 0) return;
+        // Monaco shows the list a frame or two after these suggestions are returned.
+        requestAnimationFrame(() => {
+            const widget = editor.getDomNode()?.querySelector('.suggest-widget.visible');
+            if (!widget) return openDocs(frames - 1);
+            if (widget.classList.contains('shows-details')) docsOpened = true;
+            else editor.trigger(MARKER_OWNER, 'toggleSuggestionDetails', null);
+        });
+    };
+
     const disposables: Monaco.IDisposable[] = [
         editor.onDidFocusEditorText(() => session.wake()),
         editor.onDidChangeModelContent(() => session.wake()),
@@ -159,6 +177,7 @@ export function bindAnalyzer(
                     cancellable(token),
                 );
                 if (!result) return { suggestions: [] };
+                openDocs();
                 const list = Array.isArray(result) ? { isIncomplete: false, items: result } : result;
                 const word = model.getWordUntilPosition(position);
                 const fallback = {

@@ -2,6 +2,8 @@
     // 16 px grid, 1.6 stroke, round caps: the icon set on the Brand page's components sheet.
     const strokes = {
         plus: 'M8 3v10M3 8h10',
+        check: 'M3 8.5l3 3 7-7',
+        alert: 'M8 2l6.5 11.5h-13zM8 6.5v3M8 11.5v.1',
         chevron: 'M4.5 6l3.5 3.5L11.5 6',
         share: 'M8 10V2M5 5l3-3 3 3M3 9v4.5h10V9',
         fork: 'M4 2v3c0 1.5 1 2.5 2.5 2.5h3C11 7.5 12 6.5 12 5V2M8 7.5V14',

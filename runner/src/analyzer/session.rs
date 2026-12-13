@@ -79,7 +79,8 @@ fn client_capabilities() -> Value {
                 "completionItem": {
                     "snippetSupport": true,
                     "documentationFormat": ["markdown", "plaintext"],
-                    "resolveSupport": { "properties": ["documentation", "detail"] },
+                    // Docs arrive on resolve; the detail comes with each item, for the row itself.
+                    "resolveSupport": { "properties": ["documentation"] },
                 },
                 "contextSupport": true,
             },
