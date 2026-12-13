@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use app::services::runs::SubmitError;
 use async_nats::jetstream;
 use codebox_protocol::nats::{cancel_subject, ensure_streams, events_subject};
 use codebox_protocol::{Channel, Mode, OutputStream, RunEvent, RunId, RunJob, Stage};
@@ -205,6 +206,33 @@ async fn rejects_malformed_requests(app: Application) {
         .json(json!({ "mode": "run", "channel": "beta", "files": starter() }))
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// JetStream refuses a publish to a full `DiscardPolicy::New` stream with an error code; the queue
+/// reads that code, not the error's wording, to tell a full queue from a broken one.
+#[tokio::test]
+async fn a_full_stream_is_reported_as_queue_full() {
+    use async_nats::jetstream::stream::{Config, DiscardPolicy};
+
+    let js = jetstream::new(async_nats::connect(nats_url()).await.unwrap());
+    let name = format!("TEST_FULL_{}", RunId::generate().as_str().replace('-', ""));
+    let subject = format!("test.full.{name}");
+    let stream = js
+        .create_stream(Config {
+            name: name.clone(),
+            subjects: vec![subject.clone()],
+            max_messages: 1,
+            discard: DiscardPolicy::New,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let publish = async || js.publish(subject.clone(), "job".into()).await.unwrap().await;
+
+    publish().await.unwrap();
+    let refused = publish().await.unwrap_err();
+    let _ = js.delete_stream(stream.cached_info().config.name.clone()).await;
+    assert!(matches!(SubmitError::from(refused), SubmitError::QueueFull));
 }
 
 #[laravel::test]

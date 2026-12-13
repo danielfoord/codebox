@@ -27,9 +27,7 @@ pub fn configure() -> ApplicationBuilder {
             // Connected on first use; a failed connection fails that request and the next one retries.
             app.singleton(async |app| {
                 let url = app.config().section::<Nats>().url.clone();
-                Runs::connect(&url)
-                    .await
-                    .map_err(|error| laravel::Error::msg(format!("connecting to NATS at {url}: {error}")))
+                Ok(Runs::connect(&url).await?)
             });
         })
         .with_middleware(|middleware, _| {

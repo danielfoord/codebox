@@ -6,6 +6,7 @@ rust-version = "1.100"
 publish = false
 
 [dependencies]
+thiserror = "2.0.21"
 async-nats = "0.53.0"
 codebox-protocol = { path = "../crates/protocol", features = ["jetstream"] }
 futures = "0.3.34"

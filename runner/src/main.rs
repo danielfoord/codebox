@@ -1,6 +1,6 @@
-use codebox_runner::ensure_isolated_runtime;
-use codebox_runner::sandbox::Sandbox;
+use codebox_runner::sandbox::{GVISOR_RUNTIME, Sandbox};
 use codebox_runner::worker::Worker;
+use codebox_runner::{ALLOW_INSECURE_RUNTIME, ensure_isolated_runtime};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 
@@ -17,14 +17,14 @@ async fn main() {
 
     let sandbox = Sandbox {
         image: env("SANDBOX_IMAGE", "codebox-sandbox:dev"),
-        runtime: env("RUNNER_RUNTIME", "runsc"),
+        runtime: env("RUNNER_RUNTIME", GVISOR_RUNTIME),
     };
-    let allow_insecure = env("RUNNER_ALLOW_INSECURE_RUNTIME", "false") == "true";
+    let allow_insecure = env(ALLOW_INSECURE_RUNTIME, "false") == "true";
     if let Err(refusal) = ensure_isolated_runtime(&sandbox.runtime, allow_insecure) {
         tracing::error!("{refusal}");
         std::process::exit(1);
     }
-    if sandbox.runtime != "runsc" {
+    if sandbox.runtime != GVISOR_RUNTIME {
         tracing::warn!(
             runtime = sandbox.runtime,
             "user code is NOT isolated from the host kernel; local development only"

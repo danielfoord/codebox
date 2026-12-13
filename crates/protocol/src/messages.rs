@@ -80,6 +80,30 @@ pub enum OutputStream {
     Stderr,
 }
 
+/// Why the platform couldn't finish a run: every reason a `Failed` event can carry. The browser words each
+/// one for people (`failureMessages` in resources/js/lib/run.svelte.ts); the messages here are for logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum RunFailure {
+    #[error("the sandbox failed to start")]
+    SandboxStart,
+    #[error("the sandbox failed while running the job")]
+    SandboxCrashed,
+    #[error("the project could not be unpacked in the sandbox")]
+    Unpack,
+    #[error("the formatted sources could not be read back")]
+    FormatUnreadable,
+    #[error("too many runs are waiting")]
+    QueueFull,
+    #[error("the run queue is unavailable")]
+    QueueUnavailable,
+    #[error("the run didn't report back in time")]
+    NoReport,
+    /// The runner rejected the job's project. Web validates before queueing, so this means the two disagree.
+    #[error("the runner rejected the project")]
+    InvalidJob,
+}
+
 /// One step in a run, published to the run's event subject in order. A run ends with exactly one
 /// `Exited` (the user's code finished, failed, timed out or was cancelled) or `Failed` (the platform broke).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,7 +133,7 @@ pub enum RunEvent {
         truncated: bool,
     },
     Failed {
-        message: String,
+        reason: RunFailure,
     },
 }
 
@@ -208,9 +232,9 @@ mod tests {
             ),
             (
                 RunEvent::Failed {
-                    message: "boom".into(),
+                    reason: RunFailure::NoReport,
                 },
-                json!({ "type": "failed", "message": "boom" }),
+                json!({ "type": "failed", "reason": "no_report" }),
             ),
         ];
         for (event, wire) in cases {
@@ -230,7 +254,7 @@ mod tests {
         );
         assert!(
             RunEvent::Failed {
-                message: String::new()
+                reason: RunFailure::SandboxCrashed
             }
             .is_final()
         );

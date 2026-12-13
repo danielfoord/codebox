@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { describe, tone, type RunState, type Tone } from '../lib/run.svelte';
+    import { describe, failureMessage, tone, type RunState, type Tone } from '../lib/run.svelte';
 
     interface Props {
         run: RunState;
@@ -48,7 +48,7 @@
                 >Run your project to see its output here. <kbd class="font-sans text-fg-soft">Ctrl/⌘ + Enter</kbd> runs from anywhere.</span
             >{:else}{#each run.chunks as chunk, index (index)}<span class={chunk.stream === 'stderr' ? 'text-fg-soft' : 'text-fg'}
                     >{chunk.data}</span
-                >{/each}{#if run.error}<span class="text-danger">{run.error}</span>{/if}{#if run.exit?.truncated}<span class="text-warning"
+                >{/each}{#if run.failure}<span class="text-danger">{failureMessage(run.failure)}</span>{/if}{#if run.exit?.truncated}<span class="text-warning"
                     >{'\n'}[output truncated at 64 KiB per stream]</span
                 >{/if}{/if}</pre>
 </div>
