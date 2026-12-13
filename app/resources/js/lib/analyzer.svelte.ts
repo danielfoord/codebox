@@ -12,7 +12,9 @@ import {
     type ServerStatus,
     type ToWorker,
 } from './analyzer';
+import analyzerWorker from './analyzer.worker?worker&url';
 import { dependencyNames } from './cargo';
+import { moduleWorker } from './worker';
 import type { ProjectFile } from './workspace.svelte';
 
 export type AnalyzerPhase = 'off' | 'starting' | 'indexing' | 'ready' | 'ended';
@@ -50,8 +52,7 @@ export interface AnalyzerWorker {
 
 export type WorkerFactory = () => AnalyzerWorker;
 
-const browserWorker: WorkerFactory = () =>
-    new Worker(new URL('./analyzer.worker.ts', import.meta.url), { type: 'module' }) as AnalyzerWorker;
+const browserWorker: WorkerFactory = () => moduleWorker(new URL(analyzerWorker, import.meta.url)) as AnalyzerWorker;
 
 function supported(): boolean {
     return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined';
@@ -167,7 +168,13 @@ export class AnalyzerSession {
         this.failure = null;
         if (!this.#supported()) return this.#ended(null, 'unsupported');
 
-        const worker = this.#workerFactory();
+        let worker: AnalyzerWorker;
+        try {
+            worker = this.#workerFactory();
+        } catch {
+            // The browser refused the worker (a security policy, say): say so, rather than load forever.
+            return this.#ended(null, 'crashed');
+        }
         const connection = new Connection({ send: (text) => worker.postMessage({ kind: 'message', text }) });
         this.#worker = worker;
         this.#connection = connection;
