@@ -3,6 +3,14 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
+import { playwright } from 'vite-plus/test/browser-playwright';
+
+const UNIT_TESTS = 'resources/js/**/*.test.ts';
+/**
+ * Components, and code with runes that has effects, are tested in Chrome: in Node, Vite compiles Svelte for the
+ * server, where effects never run.
+ */
+const BROWSER_TESTS = 'resources/js/**/*.svelte.test.ts';
 
 export default defineConfig({
     lint: {
@@ -38,6 +46,25 @@ export default defineConfig({
         svelte(),
         tailwindcss(),
     ]),
+    test: {
+        projects: [
+            { extends: true, test: { name: 'unit', include: [UNIT_TESTS], exclude: [BROWSER_TESTS] } },
+            {
+                extends: true,
+                test: {
+                    name: 'browser',
+                    include: [BROWSER_TESTS],
+                    browser: {
+                        enabled: true,
+                        headless: true,
+                        // Google Chrome, as the end-to-end tests use: CI's runners have it, so there's nothing to install.
+                        provider: playwright({ launchOptions: { channel: 'chrome' } }),
+                        instances: [{ browser: 'chromium' }],
+                    },
+                },
+            },
+        ],
+    },
     // rust-analyzer's worker loads its wasm bindings with a dynamic import, which needs a module worker.
     worker: { format: 'es' },
     server: {
