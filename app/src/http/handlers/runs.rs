@@ -19,16 +19,24 @@ pub struct NewRun {
 pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(StatusCode, Json<Value>)> {
     // Decoded with serde rather than Laravel's input parsing: the shapes come from codebox-protocol.
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
-    let input: NewRun = serde_json::from_slice(body)
-        .map_err(|error| laravel::abort_with(422, format!("Invalid run request: {error}")))?;
+    let input: NewRun = serde_json::from_slice(body).map_err(|error| {
+        laravel::abort_with(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Invalid run request: {error}"),
+        )
+    })?;
     match runs.submit(input.mode, input.channel, input.files).await {
         Ok(run_id) => Ok((StatusCode::ACCEPTED, Json(json!({ "run_id": run_id })))),
-        Err(error @ SubmitError::Invalid(_)) => Err(laravel::abort_with(422, error.to_string())),
-        Err(error @ SubmitError::QueueFull) => Err(laravel::abort_with(429, error.to_string())),
+        Err(error @ SubmitError::Invalid(_)) => {
+            Err(laravel::abort_with(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()))
+        }
+        Err(error @ SubmitError::QueueFull) => {
+            Err(laravel::abort_with(StatusCode::TOO_MANY_REQUESTS, error.to_string()))
+        }
         Err(error @ SubmitError::Unavailable(_)) => {
             tracing::error!(%error, "queueing a run failed");
             Err(laravel::abort_with(
-                503,
+                StatusCode::SERVICE_UNAVAILABLE,
                 "Runs are unavailable right now. Try again shortly.",
             ))
         }
@@ -39,7 +47,7 @@ pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(Sta
 /// reconnecting browser (`Last-Event-ID`) resumes where it left off. Ends after the final event.
 pub async fn events(runs: Inject<Runs>, Params(run): Params<RunId>, request: Request) -> laravel::Result<EventStream> {
     if !runs.exists(&run).await {
-        return Err(laravel::abort(404));
+        return Err(laravel::abort(StatusCode::NOT_FOUND));
     }
     let after = request.header("last-event-id").and_then(|id| id.parse::<u64>().ok());
     let events = runs

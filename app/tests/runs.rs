@@ -97,7 +97,7 @@ async fn submit(app: &Application) -> RunId {
         .post("/runs")
         .json(json!({ "mode": "run", "files": starter() }))
         .await;
-    response.assert_status(202);
+    response.assert_status(StatusCode::ACCEPTED);
     response.json()["run_id"]
         .as_str()
         .expect("run_id")
@@ -124,7 +124,7 @@ async fn queues_nightly_runs_on_nightly(app: Application) {
         .post("/runs")
         .json(json!({ "mode": "build", "channel": "nightly", "files": starter() }))
         .await;
-    response.assert_status(202);
+    response.assert_status(StatusCode::ACCEPTED);
     let run: RunId = response.json()["run_id"].as_str().unwrap().parse().unwrap();
 
     let job = runner.take_job(&run).await;
@@ -140,7 +140,7 @@ async fn streams_the_run_from_queued_to_exited(app: Application) {
 
     app.get(format!("/runs/{run}/events"))
         .await
-        .assert_status(200)
+        .assert_status(StatusCode::OK)
         .assert_header_contains("content-type", "text/event-stream")
         .assert_see_in_order(&[
             "event: run",
@@ -167,7 +167,7 @@ async fn resumes_after_the_last_event_id(app: Application) {
     app.get(format!("/runs/{run}/events"))
         .header("last-event-id", ids[1])
         .await
-        .assert_status(200)
+        .assert_status(StatusCode::OK)
         .assert_dont_see(r#"{"type":"queued"}"#)
         .assert_dont_see(r#""stage":"building""#)
         .assert_see_in_order(&[r#""stage":"running""#, r#""type":"exited""#]);
@@ -178,7 +178,7 @@ async fn rejects_invalid_projects_before_queueing(app: Application) {
     app.post("/runs")
         .json(json!({ "mode": "run", "files": [{ "path": "../escape.rs", "content": "" }] }))
         .await
-        .assert_status(422)
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
         .assert_see("../escape.rs");
 
     app.post("/runs")
@@ -187,7 +187,7 @@ async fn rejects_invalid_projects_before_queueing(app: Application) {
             { "path": "Cargo.toml", "content": "[dependencies]\nopenssl = \"1\"\n" },
         ] }))
         .await
-        .assert_status(422)
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
         .assert_see("unavailable crates: openssl");
 }
 
@@ -196,21 +196,28 @@ async fn rejects_malformed_requests(app: Application) {
     app.post("/runs")
         .json(json!({ "mode": "deploy", "files": [] }))
         .await
-        .assert_status(422);
-    app.post("/runs").json(json!({ "files": [] })).await.assert_status(422);
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    app.post("/runs")
+        .json(json!({ "files": [] }))
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
     app.post("/runs")
         .json(json!({ "mode": "run", "channel": "beta", "files": starter() }))
         .await
-        .assert_status(422);
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[laravel::test]
 async fn unknown_runs_are_not_found(app: Application) {
     app.get(format!("/runs/{}/events", RunId::generate()))
         .await
-        .assert_status(404);
-    app.get("/runs/not-a-run/events").await.assert_status(404);
-    app.post("/runs/runs.%3E/cancel").await.assert_status(404);
+        .assert_status(StatusCode::NOT_FOUND);
+    app.get("/runs/not-a-run/events")
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    app.post("/runs/runs.%3E/cancel")
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
 }
 
 #[laravel::test]
@@ -220,7 +227,9 @@ async fn cancel_asks_the_runner_to_stop(app: Application) {
     let mut requests = runner.nats.subscribe(cancel_subject(&run)).await.unwrap();
     runner.nats.flush().await.unwrap();
 
-    app.post(format!("/runs/{run}/cancel")).await.assert_status(202);
+    app.post(format!("/runs/{run}/cancel"))
+        .await
+        .assert_status(StatusCode::ACCEPTED);
 
     tokio::time::timeout(Duration::from_secs(5), requests.next())
         .await
