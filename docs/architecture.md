@@ -223,6 +223,7 @@ Measured in the sandbox image (runc, 1 CPU): loading and indexing the allowliste
 
 - The runner publishes `lsp.{session}.alive` every 10 s from the moment it accepts a session, launch included. Web closes the socket with `lost` if it hears nothing for 30 s. The runner stops a session whose browser has been silent past the idle limit, so a crashed web can't leak analyzers.
 - **Per container:** 1.5 GB memory (the index alone is ~1.07 GB), 1 CPU, no network, gVisor, otherwise the same caps as a run.
+- **Containers end with their runner.** Every container carries the label `codebox.runner=<RUNNER_NAME>`. After its jobs drain on shutdown, the runner removes all of its own and waits for docker to finish: dropping a container only starts a `docker rm`, which dies with the runner's process. On startup it removes any its name left behind (a kill, an OOM, a reboot). Runners sharing a Docker daemon need different names.
 - **Per runner:** `RUNNER_ANALYZERS` sessions (default 6) plus `RUNNER_ANALYZER_POOL` warm ones (default 1). On the 24 GB VM that is about 10 GB alongside two runs.
 - **Per socket:** 1 MiB per message (NATS's default `max_payload`, less headroom) and 100 messages a second (a keystroke sends a change and a completion request, and cancellations besides). **Per address:** 2 open sessions.
 - The socket only accepts our own `Origin`: browsers don't apply CORS or CSRF protection to WebSockets.

@@ -1,7 +1,7 @@
 //! Analyzer sessions end to end through NATS. Needs Docker, the sandbox image and NATS at NATS_URL
 //! (default nats://127.0.0.1:4222; `docker compose up -d nats`), then
-//! `cargo test --test analyzer -- --ignored --test-threads=1` (one at a time: the crash test kills
-//! analyzer containers).
+//! `cargo test --test analyzer -- --ignored --test-threads=1` (one at a time: each analyzer takes up
+//! to 1.5 GB).
 
 mod support;
 
@@ -14,6 +14,7 @@ use codebox_protocol::nats::{
 use codebox_protocol::{AnalyzerFailure, Channel, SessionId};
 use codebox_runner::analyzer::session::WORKSPACE_URI;
 use codebox_runner::analyzer::{Analyzers, Capacity};
+use codebox_runner::sandbox::OWNER_LABEL;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use support::sandbox;
@@ -31,6 +32,8 @@ fn nats_url() -> String {
 /// the same NATS takes the test's requests. `stop` ends it.
 struct Runner {
     start_subject: String,
+    /// Its sandbox's owner, which labels its containers.
+    owner: String,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -39,8 +42,10 @@ impl Runner {
     async fn start(capacity: Capacity) -> Self {
         let client = async_nats::connect(nats_url()).await.unwrap();
         let start_subject = format!("test.lsp.start.{}", SessionId::generate());
+        let sandbox = sandbox();
+        let owner = sandbox.owner.clone();
         let analyzers =
-            Analyzers::new(client, sandbox(), capacity).with_start_subject(start_subject.clone());
+            Analyzers::new(client, sandbox, capacity).with_start_subject(start_subject.clone());
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
             analyzers
@@ -53,6 +58,7 @@ impl Runner {
         tokio::time::sleep(Duration::from_millis(200)).await;
         Self {
             start_subject,
+            owner,
             stop,
             task,
         }
@@ -294,12 +300,13 @@ async fn a_session_whose_analyzer_dies_ends_as_crashed() {
         .await
         .unwrap();
     // `exit` without `shutdown` makes rust-analyzer quit, but the runner drops `exit` from browsers. Ask
-    // it to stop through the only door left: kill its container.
+    // it to stop through the only door left: kill its container, and only this runner's.
     let killed = std::process::Command::new("sh")
-        .args([
-            "-c",
-            "sleep 15; docker ps -q --filter name=codebox-analyzer | xargs -r docker kill >/dev/null",
-        ])
+        .arg("-c")
+        .arg(format!(
+            "sleep 15; docker ps -q --filter label={OWNER_LABEL}={} | xargs -r docker kill >/dev/null",
+            runner.owner
+        ))
         .status();
     assert!(killed.unwrap().success());
     let ended = tokio::time::timeout(READY_TIMEOUT, ended.next())

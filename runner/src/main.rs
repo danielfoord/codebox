@@ -20,6 +20,7 @@ async fn main() {
     let sandbox = Sandbox {
         image: env("SANDBOX_IMAGE", "codebox-sandbox:dev"),
         runtime: env("RUNNER_RUNTIME", GVISOR_RUNTIME),
+        owner: env("RUNNER_NAME", "runner"),
     };
     let allow_insecure = env(ALLOW_INSECURE_RUNTIME, "false") == "true";
     if let Err(refusal) = ensure_isolated_runtime(&sandbox.runtime, allow_insecure) {
@@ -44,6 +45,7 @@ async fn main() {
             .expect("RUNNER_ANALYZER_POOL is a number"),
     };
     let nats_url = env("NATS_URL", "nats://127.0.0.1:4222");
+    remove_containers(&sandbox, "left behind by an earlier run").await;
 
     let worker = match Worker::connect(&nats_url, sandbox.clone(), concurrency).await {
         Ok(worker) => worker,
@@ -63,10 +65,20 @@ async fn main() {
         "runner ready"
     );
 
-    let analyzers = Analyzers::new(worker.client(), sandbox, capacity);
+    let analyzers = Analyzers::new(worker.client(), sandbox.clone(), capacity);
     let shutdown = shutdown().shared();
     tokio::join!(worker.run(shutdown.clone()), analyzers.serve(shutdown));
+    // Jobs have drained; analyzer sessions and the warm pool end here, before the process does.
+    remove_containers(&sandbox, "still running at shutdown").await;
     tracing::info!("stopped");
+}
+
+async fn remove_containers(sandbox: &Sandbox, which: &str) {
+    match sandbox.remove_all().await {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!(removed, "removed containers {which}"),
+        Err(error) => tracing::error!(%error, "removing containers {which} failed"),
+    }
 }
 
 fn env(name: &str, default: &str) -> String {

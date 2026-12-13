@@ -45,6 +45,8 @@ services:
       # Dev only: the runner refuses any runtime but runsc unless this is set. Never set it in production.
       RUNNER_ALLOW_INSECURE_RUNTIME: 'true'
       SANDBOX_IMAGE: codebox-sandbox:dev
+      # Labels its containers, so a restarted runner removes what the last one left. Unique per Docker daemon.
+      RUNNER_NAME: dev-runner
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:

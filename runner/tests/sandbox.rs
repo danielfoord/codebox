@@ -8,7 +8,7 @@ use std::time::Duration;
 use codebox_protocol::{Channel, Mode, Project, RunEvent, Stage};
 use codebox_runner::job::{RUN_LIMIT, run_job};
 use codebox_runner::output::OUTPUT_LIMIT;
-use support::{Run, files, sandbox};
+use support::{Run, containers, files, sandbox};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -341,4 +341,41 @@ async fn format_reports_syntax_errors_and_changes_nothing() {
     assert_ne!(exit.code, Some(0));
     assert!(run.formatted().is_none());
     assert!(run.stderr().contains("error"), "{}", run.stderr());
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn remove_all_removes_every_container_of_its_runner_and_no_others() {
+    let (mine, theirs) = (sandbox(), sandbox());
+    // Forgotten, as a runner that stops forgets them: nothing removes them on drop.
+    std::mem::forget(mine.start(Channel::Stable).await.unwrap());
+    std::mem::forget(
+        mine.start_analyzer(Channel::Stable, Duration::from_secs(60))
+            .await
+            .unwrap(),
+    );
+    std::mem::forget(theirs.start(Channel::Stable).await.unwrap());
+    assert_eq!(containers(&mine.owner), 2);
+
+    assert_eq!(mine.remove_all().await.unwrap(), 2);
+    assert_eq!(containers(&mine.owner), 0);
+    assert_eq!(
+        containers(&theirs.owner),
+        1,
+        "another runner's container stays"
+    );
+    assert_eq!(mine.remove_all().await.unwrap(), 0);
+    assert_eq!(theirs.remove_all().await.unwrap(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn remove_all_waits_out_removals_already_under_way() {
+    let sandbox = sandbox();
+    for _ in 0..3 {
+        // Dropped: each starts its own `docker rm`, racing the one below, as at shutdown.
+        drop(sandbox.start(Channel::Stable).await.unwrap());
+    }
+    sandbox.remove_all().await.unwrap();
+    assert_eq!(containers(&sandbox.owner), 0);
 }
