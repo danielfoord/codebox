@@ -200,7 +200,7 @@ flowchart LR
 - **The module**: rust-analyzer's `ra_ap_*` crates and a small language server over them (`src/server.rs`), compiled to `wasm32-unknown-unknown` with wasm-bindgen bindings (`src/wasm.rs`). The browser has no threads, file system or clock, so it builds with `--cfg no_salsa_async_drops` and a 16 MiB stack, applies changes without timing them, and two `ra_ap` crates carry one-line patches (`crates/analyzer/patches/README.md`).
 - **The packs**: `extract` loads the sandbox's project exactly as rust-analyzer does (build scripts run, so `include!(concat!(env!("OUT_DIR"), ...))` works), on the sandbox's toolchain, and writes the crate graph (`graph-*.json`: crates, cfgs, env, dependencies) and one pack of sources per library: the standard library and each crate. Only files a crate's module tree reaches are kept, and build machine paths become virtual ones (`/rustlib`, `/registry`, `/playground`).
 
-Every file is named by a hash of its content, and `manifest.json` names the current ones, so everything but the manifest caches for good. A first visit downloads about 8 MB compressed for the standard library alone (4.6 MB of it the module), 12 MB with every crate; Caddy marks the hashed files immutable, so later visits download nothing. On the VM's 10 TB a month of free egress, that is a million first visits.
+Every file is named by a hash of its content, and `manifest.json` names the current ones, so everything but the manifest caches for good. The build also compresses each file once, at brotli's and gzip's strongest levels, and `GET /analyzer/{file}` (`handlers/analyzer_files.rs`, ahead of `public/`) sends the copy the browser accepts, so serving costs no CPU; hashed files are marked immutable. A first visit downloads about 4.8 MB for the standard library alone (2.6 MB of it the module), 7.4 MB with every crate; later visits download nothing. On the VM's 10 TB a month of free egress, that is about two million first visits.
 
 ### Decisions
 
@@ -285,6 +285,7 @@ Every save creates a new snapshot ID, so links never change. A fork is a save un
 | `POST /runs` | Validate and queue a run; `202 {run_id}`, or 422 / 429 |
 | `GET /runs/{id}/events` | SSE stream of the run's events, replayable with `Last-Event-ID` |
 | `POST /runs/{id}/cancel` | Stop the run |
+| `GET /analyzer/{file}` | rust-analyzer's files, precompressed (see *Code intelligence*) |
 | `GET /up` | Health check (built in) |
 
 ## Repository layout

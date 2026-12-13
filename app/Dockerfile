@@ -18,7 +18,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # The packs: the sandbox's project, loaded as rust-analyzer loads it, on the sandbox's toolchain.
 FROM rust:1.100.1-slim-trixie AS analyzer-packs
-RUN rustup component add rust-src
+RUN rustup component add rust-src \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends brotli \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /playground
 COPY sandbox/Cargo.toml sandbox/Cargo.lock ./
 COPY sandbox/src ./src
@@ -26,6 +29,11 @@ RUN cargo fetch --locked
 COPY --from=analyzer-build /usr/local/bin/extract /usr/local/bin/extract
 COPY --from=analyzer-build /pkg /pkg
 RUN extract . /out /pkg/codebox_analyzer.js /pkg/codebox_analyzer_bg.wasm
+# Compressed once here, at the strongest levels, so serving them costs no CPU: the app sends the copy the
+# browser accepts (handlers/analyzer_files.rs). Brotli for HTTPS; gzip for the rest (Chrome offers brotli
+# only over HTTPS). The manifest is tiny and changes with every build.
+RUN find /out -type f ! -name manifest.json -exec brotli --best --keep {} + \
+    && find /out -type f ! -name manifest.json ! -name '*.br' -exec gzip --best --keep {} +
 
 # What `task analyzer:build` writes to app/public/analyzer (`--target analyzer --output ...`).
 FROM scratch AS analyzer
