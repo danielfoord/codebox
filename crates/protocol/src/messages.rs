@@ -1,58 +1,11 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 
 use crate::project::{Channel, File, Mode};
 
-/// A run's id: a lowercase UUID. It is unguessable, so it doubles as the capability to read the
-/// run's events, and it is safe to embed in a NATS subject.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct RunId(String);
-
-impl RunId {
-    pub fn generate() -> Self {
-        Self(uuid::Uuid::new_v4().to_string())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("not a valid run id")]
-pub struct InvalidRunId;
-
-impl TryFrom<String> for RunId {
-    type Error = InvalidRunId;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        match uuid::Uuid::try_parse(&value) {
-            Ok(id) if id.hyphenated().to_string() == value => Ok(Self(value)),
-            _ => Err(InvalidRunId),
-        }
-    }
-}
-
-impl std::str::FromStr for RunId {
-    type Err = InvalidRunId;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::try_from(value.to_owned())
-    }
-}
-
-impl From<RunId> for String {
-    fn from(id: RunId) -> Self {
-        id.0
-    }
-}
-
-impl fmt::Display for RunId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
+crate::id::uuid_id! {
+    /// A run's id: a lowercase UUID. It is unguessable, so it doubles as the capability to read the
+    /// run's events, and it is safe to embed in a NATS subject.
+    RunId
 }
 
 /// Published by web to the job queue.
@@ -148,6 +101,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::id::InvalidId;
 
     #[test]
     fn run_ids_must_be_canonical_uuids() {
@@ -160,7 +114,7 @@ mod tests {
             "6f1c2b4e00004000800000000000000a",
             "x.y",
         ] {
-            assert_eq!(bad.parse::<RunId>(), Err(InvalidRunId), "{bad}");
+            assert_eq!(bad.parse::<RunId>(), Err(InvalidId), "{bad}");
         }
     }
 

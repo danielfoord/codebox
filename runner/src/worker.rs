@@ -58,6 +58,11 @@ impl Worker {
         })
     }
 
+    /// The worker's NATS connection, for the runner's other services to share.
+    pub fn client(&self) -> async_nats::Client {
+        self.context.client.clone()
+    }
+
     /// Runs until `shutdown` resolves, then stops pulling and waits for the jobs in progress to finish.
     pub async fn run(&self, shutdown: impl Future<Output = ()>) {
         let mut shutdown = std::pin::pin!(shutdown);

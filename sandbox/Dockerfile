@@ -9,8 +9,10 @@ ENV CARGO_INCREMENTAL=0 \
     CARGO_TERM_COLOR=never \
     NIGHTLY_TOOLCHAIN=nightly-2026-12-12
 
-RUN rustup component add clippy rustfmt \
-    && rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component clippy,rustfmt \
+# rust-analyzer and rust-src (the standard library's source, which rust-analyzer indexes) serve analyzer
+# sessions; see docs/architecture.md, *Code intelligence*.
+RUN rustup component add clippy rustfmt rust-analyzer rust-src \
+    && rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal --component clippy,rustfmt,rust-analyzer,rust-src \
     && useradd --create-home --uid 1000 sandbox \
     && mkdir /playground \
     && chown -R sandbox /playground "$CARGO_HOME"

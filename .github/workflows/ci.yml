@@ -136,6 +136,12 @@ jobs:
               env:
                   RUNNER_RUNTIME: runsc
 
+            # One at a time: the crash test kills analyzer containers.
+            - name: Analyzer integration tests (gVisor)
+              run: cargo test --test analyzer -- --ignored --test-threads=1 --nocapture
+              env:
+                  RUNNER_RUNTIME: runsc
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { untrack } from 'svelte';
     import { MediaQuery } from 'svelte/reactivity';
 
     import EditorTabs from '../components/EditorTabs.svelte';
@@ -9,6 +10,8 @@
     import MonacoEditor from '../components/MonacoEditor.svelte';
     import OutputPanel from '../components/OutputPanel.svelte';
     import Splitter from '../components/Splitter.svelte';
+    import { analyzerMessages } from '../lib/analyzer';
+    import { AnalyzerSession } from '../lib/analyzer.svelte';
     import { RunSession, type Channel, type Mode } from '../lib/run.svelte';
     import { Workspace, type ProjectFile } from '../lib/workspace.svelte';
 
@@ -52,6 +55,21 @@
     const CHANNEL_KEY = 'codebox.channel';
     let channel = $state<Channel>(globalThis.localStorage?.getItem(CHANNEL_KEY) === 'nightly' ? 'nightly' : 'stable');
     $effect(() => globalThis.localStorage?.setItem(CHANNEL_KEY, channel));
+
+    // Starts on the first focus or edit in the editor (see MonacoEditor), not on page load.
+    const analyzer = new AnalyzerSession(() => workspace.files, untrack(() => channel));
+    $effect(() => analyzer.setChannel(channel));
+    $effect(() => analyzer.sync());
+    $effect(() => () => analyzer.stop());
+    const analyzerStatus = $derived(
+        {
+            off: null,
+            starting: 'rust-analyzer starting…',
+            indexing: 'rust-analyzer indexing…',
+            ready: 'rust-analyzer ready',
+            ended: analyzer.failure ? analyzerMessages[analyzer.failure] : null,
+        }[analyzer.phase],
+    );
 
     function start(mode: Mode) {
         const files = $state.snapshot(workspace.files);
@@ -157,7 +175,7 @@
             <div class={['min-h-0 flex-1 flex-col', phone.current && view === 'output' ? 'hidden' : 'flex']}>
                 <EditorTabs {workspace} everyFile={phone.current} />
                 <div class="min-h-0 flex-1">
-                    <MonacoEditor {workspace} bind:cursor />
+                    <MonacoEditor {workspace} {analyzer} bind:cursor />
                 </div>
                 <div class="flex shrink-0 gap-2 overflow-x-auto border-t border-line px-3 py-2.5 md:hidden">
                     {@render channelPicker('h-11', '')}
@@ -191,6 +209,14 @@
 
     <footer class="flex h-7 shrink-0 items-center gap-5 border-t border-line bg-panel px-4 text-xs text-muted max-md:hidden">
         <span>Rust {channel}{#if edition}{` · edition ${edition}`}{/if}</span>
+        {#if analyzerStatus}
+            <span aria-live="polite" class:text-danger={analyzer.phase === 'ended'}>{analyzerStatus}</span>
+        {/if}
+        {#if analyzer.stuck}
+            <button type="button" class="cursor-pointer text-fg-soft underline hover:text-fg" onclick={() => analyzer.restart()}>
+                Restart
+            </button>
+        {/if}
         <span class="ml-auto">Sandboxed · no network</span>
         <span class="tabular-nums">Ln {cursor.line}, Col {cursor.column}</span>
     </footer>
