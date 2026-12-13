@@ -20,7 +20,8 @@ Work is tracked on GitHub: one **epic** issue per phase, with tasks as sub-issue
 - **Frontend: Inertia + Svelte 5.** The server owns routing, handlers, validation and props, and Svelte only renders pages and components. There's no separate JSON API and no client router; the run endpoints below are the one exception, because live output doesn't fit a page visit. The Rust starter ships React, so it was swapped by hand.
 - **Execution: self-hosted sandbox** (runner + docker + gVisor) rather than proxying play.rust-lang.org. This gives full control over crates and limits.
 - **Run pipeline: NATS JetStream + SSE.** Web never calls the runner directly. It publishes a job to a work queue and streams the run's events back to the browser over server-sent events. See [Run pipeline](#run-pipeline).
-- **Persistence: anonymous immutable snapshots** with short share IDs, plus fork. No accounts.
+- **Not Laravel's queues or broadcasting.** A run needs a job handed to a worker, its output streamed to the browser in order with replay after a reconnect, and a cancel that reaches the one worker running it; rust-analyzer needs a live two-way channel. Laravel's queue covers only the hand-off (and its database driver polls). Broadcasting goes through Reverb, which serves only development locally and is a managed Laravel Cloud service in production, delivers through queued jobs that can arrive out of order, and keeps no history to replay. Neither can signal a job in progress. NATS does all four in one small self-hosted service. It also keeps the runner, which holds the Docker socket (root on the host), a separate binary: a Laravel queue worker is the app itself, with the database credentials and app key alongside.
+- **Persistence: immutable snapshots** with short share IDs, plus fork. Sharing and forking never need an account. Accounts are planned for saving projects to come back to; the `users` table from the starter is kept for them (see *Data model*).
 - **Hosting: Oracle Cloud Always Free Ampere A1 VM** (4 OCPU / 24 GB, arm64), because sandboxed compilation needs a VM and free PaaS tiers can't run it. Fallback: Hetzner CAX11 (~€4/mo) with the same compose stack.
 
 ## System
@@ -291,6 +292,8 @@ erDiagram
         text content
     }
 ```
+
+`users` (the starter's table: name, email, password) is migrated but unused until accounts arrive; how projects belong to users is designed with that feature.
 
 Every save creates a new snapshot ID, so links never change. A fork is a save under a new ID with `parent_id` set. Runs aren't stored in Postgres: their events live in NATS for five minutes.
 
