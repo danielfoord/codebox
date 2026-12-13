@@ -64,6 +64,12 @@
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,
                 fixedOverflowWidgets: true,
+                // rust-analyzer's popups, as in the design: 13 px code font, 36 px rows, the detail on each row.
+                suggestFontSize: 13,
+                suggestLineHeight: 36,
+                suggest: { showInlineDetails: true, showStatusBar: true },
+                // Completions are rust-analyzer's; Monaco's guesses from words in the file would pose as its.
+                wordBasedSuggestions: 'off',
             });
             editor.onDidChangeCursorPosition(({ position }) => {
                 cursor = { line: position.lineNumber, column: position.column };

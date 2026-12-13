@@ -81,7 +81,21 @@ group('describe', () => {
         const formatted: RunEvent = { type: 'formatted', files: [{ path: 'src/main.rs', content: '' }] };
 
         expect(describe(play([building], clippy))).toBe('Running Clippy…');
-        expect(describe(play([exited({ stage: 'building' })], clippy))).toBe('Clippy finished in 0.4s');
+        expect(describe(play([exited({ stage: 'building' })], clippy))).toBe('Clippy: no warnings in 0.4s');
+        const warned = play(
+            [
+                { type: 'output', stream: 'stderr', data: 'warning: equality checks against true are unnecessary\n' },
+                {
+                    type: 'output',
+                    stream: 'stderr',
+                    data: 'warning: `playground` (bin "playground") generated 1 warning\n',
+                },
+                exited({ stage: 'building' }),
+            ],
+            clippy,
+        );
+        expect(describe(warned)).toBe('Clippy: 1 warning in 0.4s');
+        expect(tone(warned)).toBe('warning');
         expect(describe(play([exited({ stage: 'building', code: 101 })], clippy))).toBe('Clippy found errors in 0.4s');
 
         expect(describe(play([building], format))).toBe('Formatting…');

@@ -1,3 +1,4 @@
+import { Transcript, warningCount } from './output';
 import type { ProjectFile } from './workspace.svelte';
 
 export type Mode = 'run' | 'build' | 'test' | 'clippy' | 'format';
@@ -137,8 +138,12 @@ export function describe(state: RunState): string {
             if (exit.cancelled) return `Stopped after ${seconds}`;
             if (exit.timed_out)
                 return `Timed out ${exit.stage === 'building' ? 'building' : 'running'} after ${seconds}`;
-            if (state.mode === 'clippy')
-                return exit.code === 0 ? `Clippy finished in ${seconds}` : `Clippy found errors in ${seconds}`;
+            if (state.mode === 'clippy') {
+                if (exit.code !== 0) return `Clippy found errors in ${seconds}`;
+                const warnings = clippyWarnings(state);
+                if (warnings === 0) return `Clippy: no warnings in ${seconds}`;
+                return `Clippy: ${warnings} ${warnings === 1 ? 'warning' : 'warnings'} in ${seconds}`;
+            }
             if (state.mode === 'format') {
                 if (exit.code !== 0) return `rustfmt failed in ${seconds}`;
                 const changed = state.formatted ?? 0;
@@ -151,7 +156,7 @@ export function describe(state: RunState): string {
     }
 }
 
-export type Tone = 'neutral' | 'progress' | 'success' | 'danger';
+export type Tone = 'neutral' | 'progress' | 'success' | 'warning' | 'danger';
 
 /** How the status line is coloured: always alongside describe()'s words, never instead of them. */
 export function tone(state: RunState): Tone {
@@ -160,7 +165,12 @@ export function tone(state: RunState): Tone {
     const exit = state.exit;
     if (!exit) return 'danger';
     if (exit.cancelled) return 'neutral';
-    return exit.timed_out || exit.code !== 0 ? 'danger' : 'success';
+    if (exit.timed_out || exit.code !== 0) return 'danger';
+    return state.mode === 'clippy' && clippyWarnings(state) > 0 ? 'warning' : 'success';
+}
+
+function clippyWarnings(state: RunState): number {
+    return warningCount(new Transcript().update(state.chunks));
 }
 
 /** Laravel puts the CSRF token in the XSRF-TOKEN cookie; `fetch` has to send it back itself. */

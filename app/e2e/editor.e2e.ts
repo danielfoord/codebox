@@ -1,10 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import { editorText, finishedStatus, openEditor, output, shortcut } from './editor';
 
-test.beforeEach(({ page }) => {
-    page.on('dialog', (dialog) => void dialog.accept());
-});
+/** A colour token as the browser computes it, e.g. `rgb(252, 165, 165)`. */
+async function token(page: Page, name: string): Promise<string> {
+    return page.evaluate((property) => {
+        const probe = document.body.appendChild(document.createElement('span'));
+        probe.style.color = `var(${property})`;
+        const colour = getComputedStyle(probe).color;
+        probe.remove();
+        return colour;
+    }, name);
+}
 
 test('opens a new project', async ({ page }) => {
     await openEditor(page);
@@ -29,7 +36,12 @@ test('reports build failures', async ({ page }) => {
     await openEditor(page, 'fn main() { let x: u32 = "no"; }');
     await page.getByRole('button', { name: 'Build', exact: true }).click();
     expect(await finishedStatus(page)).toMatch(/^Build failed in/);
-    await expect(output(page)).toContainText('error[E0308]');
+    // Coloured as in the design: the headline and the ^^^ markers in the error colour, the location muted.
+    const muted = await token(page, '--color-muted');
+    const danger = await token(page, '--color-danger-text');
+    await expect(output(page).getByText('error[E0308]: mismatched types')).toHaveCSS('color', danger);
+    await expect(output(page).getByText('^^^^ expected `u32`')).toHaveCSS('color', danger);
+    await expect(output(page).getByText('--> src/main.rs:1:26')).toHaveCSS('color', muted);
 });
 
 test('formats with rustfmt, as one undoable edit', async ({ page }) => {
@@ -62,6 +74,7 @@ test('creates, renames and deletes files', async ({ page }) => {
 
     await tree.getByRole('treeitem', { name: /helpers\.rs/ }).hover();
     await page.getByRole('button', { name: 'Delete src/helpers.rs' }).click();
+    await page.getByRole('dialog', { name: 'Delete src/helpers.rs?' }).getByRole('button', { name: 'Delete' }).click();
     await expect(tree.getByRole('treeitem', { name: /helpers\.rs/ })).toHaveCount(0);
     await expect(page.locator('aside').getByText('3 of 50 files')).toBeVisible();
 });
@@ -79,6 +92,10 @@ test('keeps unsaved edits across reloads until reset', async ({ page }) => {
     await expect(page.getByRole('banner').getByText('Unsaved changes')).toBeVisible();
 
     await page.getByRole('button', { name: 'Reset' }).click();
+    await page
+        .getByRole('dialog', { name: 'Discard your changes?' })
+        .getByRole('button', { name: 'Discard changes' })
+        .click();
     await expect.poll(() => editorText(page)).not.toContain('// draft note');
     await expect(page.getByRole('banner').getByText('New project')).toBeVisible();
 });
@@ -88,14 +105,15 @@ test('builds with nightly, which allows feature gates', async ({ page }) => {
         page,
         '#![feature(test)]\nextern crate test;\nfn main() { println!("{}", test::black_box(7)); }\n',
     );
-    await page.getByRole('combobox', { name: 'Rust toolchain' }).selectOption('nightly');
+    await page.getByRole('button', { name: 'Rust toolchain: stable' }).click();
+    await page.getByRole('menuitemradio', { name: /^nightly/ }).click();
     await expect(page.getByText('Rust nightly · edition 2024')).toBeVisible();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     expect(await finishedStatus(page)).toMatch(/^Exited with code 0 in/);
     await expect(output(page)).toHaveText(/^7$/m);
 
     await page.reload();
-    await expect(page.getByRole('combobox', { name: 'Rust toolchain' })).toHaveValue('nightly');
+    await expect(page.getByRole('button', { name: 'Rust toolchain: nightly' })).toBeVisible();
 });
 
 test('resizes the output panel by dragging', async ({ page }) => {

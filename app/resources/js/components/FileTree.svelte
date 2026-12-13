@@ -1,4 +1,5 @@
 <script lang="ts">
+    import ConfirmDialog from './ConfirmDialog.svelte';
     import Icon from './Icon.svelte';
     import { buildTree, type TreeNode } from '../lib/tree';
     import { MAX_FILES, MAX_TOTAL_BYTES, REQUIRED_FILES, type Workspace } from '../lib/workspace.svelte';
@@ -37,8 +38,12 @@
         error = null;
     }
 
+    let deleting = $state<string | null>(null);
+    let confirmDelete = $state<ConfirmDialog>();
+
     function remove(path: string) {
-        if (confirm(`Delete ${path}?`)) error = workspace.remove(path);
+        deleting = path;
+        confirmDelete?.show();
     }
 
     const focus = (element: HTMLInputElement) => {
@@ -82,6 +87,14 @@
         {workspace.paths.length} of {MAX_FILES} files · {size}
     </p>
 </div>
+
+<ConfirmDialog
+    bind:this={confirmDelete}
+    title="Delete {deleting}?"
+    message="The file and everything in it are removed from the project."
+    action="Delete"
+    onconfirm={() => deleting && (error = workspace.remove(deleting))}
+/>
 
 {#snippet nodes(list: TreeNode[], depth: number)}
     {#each list as node (node.path)}
