@@ -262,7 +262,7 @@ flowchart LR
 ```
 
 - **HTTP handlers** turn a request into a use case's command or query, and its outcome into a page, redirect or error. They hold no rules and never touch the database.
-- **Use cases** (`src/use_cases/`, one module per use case, each with a `handle`) are what the application does: sharing a project, opening one. They apply the rules, call services, and do all database work inside one unit of work.
+- **Use cases** (`src/use_cases/`, one module per use case, each with a `handle`) are what the application does: starting, sharing and opening a project; starting, following and cancelling a run. They apply the rules (a run silent past the deadline is reported lost, for example), call services, and do all database work inside one unit of work. Serving rust-analyzer's files is static asset serving, not a use case, and stays in its handler.
 - **Services** (`src/services/`) do work that isn't the database's: rate limits, NATS for runs.
 - **The unit of work** (`persistence::unit_of_work`) owns one transaction. It commits when the use case returns `Ok`, and rolls back when it returns `Err`, refusals included. Framework writes made during it (rate-limit counters in the database cache store) join the same transaction.
 - **Repositories** are reached only through the unit of work, and their public methods are the whole contract between the application and the database. Clippy refuses model queries, the query builder, raw SQL and transactions anywhere but `src/persistence/` (`app/clippy.toml`); `src/models/` is exempt only because `#[model]` generates its finders there, and seeders and tests may read and write directly.

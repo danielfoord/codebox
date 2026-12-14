@@ -1,10 +1,14 @@
 //! `POST /runs`, `GET /runs/{run}/events` and `POST /runs/{run}/cancel`.
 
-use codebox_protocol::{Channel, File, Mode, RunEvent, RunFailure, RunId};
+use codebox_protocol::{Channel, File, Mode, RunId};
+use futures::StreamExt;
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
 
-use crate::services::runs::{FOLLOW_DEADLINE, Runs, SubmitError};
+use crate::services::runs::{Runs, SubmitError};
+use crate::use_cases::cancel_run::{self, CancelRun};
+use crate::use_cases::follow_run::{self, FollowRun};
+use crate::use_cases::start_run::{self, StartRun};
 
 /// The name of the server-sent events a run streams. resources/js/lib/run.svelte.ts listens for it.
 pub const RUN_EVENT: &str = "run";
@@ -56,8 +60,12 @@ pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(Sta
     // Decoded with serde rather than Laravel's input parsing: the shapes come from codebox-protocol.
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let input: NewRun = serde_json::from_slice(body).map_err(|error| StoreError::from(error).refuse())?;
-    let run_id = runs
-        .submit(input.mode, input.channel, input.files)
+    let command = StartRun {
+        mode: input.mode,
+        channel: input.channel,
+        files: input.files,
+    };
+    let run_id = start_run::handle(&runs, command)
         .await
         .map_err(|error| StoreError::from(error).refuse())?;
     Ok((StatusCode::ACCEPTED, Json(Queued { run_id })))
@@ -66,34 +74,21 @@ pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(Sta
 /// The run's events as server-sent `run` events, each with its stream sequence as the event id, so a
 /// reconnecting browser (`Last-Event-ID`) resumes where it left off. Ends after the final event.
 pub async fn events(runs: Inject<Runs>, Params(run): Params<RunId>, request: Request) -> laravel::Result<EventStream> {
-    if !runs.exists(&run).await {
-        return Err(laravel::abort(StatusCode::NOT_FOUND));
-    }
     let after = request.header(LAST_EVENT_ID).and_then(|id| id.parse::<u64>().ok());
-    let events = runs.follow(&run, after).await?;
+    let Some(updates) = follow_run::handle(&runs, FollowRun { run, after }).await? else {
+        return Err(laravel::abort(StatusCode::NOT_FOUND));
+    };
 
     Ok(EventStream::channel(async move |sse| {
-        let mut events = std::pin::pin!(events);
-        let mut deadline = std::pin::pin!(tokio::time::sleep(FOLLOW_DEADLINE));
-        loop {
-            tokio::select! {
-                next = futures::StreamExt::next(&mut events) => match next {
-                    Some(Ok((sequence, event))) => {
-                        let last = event.is_final();
-                        sse.send(Event::new(RUN_EVENT, Json(event)).id(sequence.to_string())).await?;
-                        if last {
-                            break;
-                        }
-                    }
-                    Some(Err(error)) => return Err(error.into()),
-                    None => break,
-                },
-                () = &mut deadline => {
-                    let lost = RunEvent::Failed { reason: RunFailure::NoReport };
-                    sse.send(Event::new(RUN_EVENT, Json(lost))).await?;
-                    break;
-                }
-            }
+        let mut updates = std::pin::pin!(updates);
+        while let Some(update) = updates.next().await {
+            let update = update?;
+            let event = Event::new(RUN_EVENT, Json(update.event));
+            let event = match update.sequence {
+                Some(sequence) => event.id(sequence.to_string()),
+                None => event,
+            };
+            sse.send(event).await?;
         }
         Ok(())
     }))
@@ -101,6 +96,6 @@ pub async fn events(runs: Inject<Runs>, Params(run): Params<RunId>, request: Req
 
 /// Asks the runner to stop the run. Accepted even if it already ended.
 pub async fn cancel(runs: Inject<Runs>, Params(run): Params<RunId>) -> laravel::Result<StatusCode> {
-    runs.cancel(&run).await?;
+    cancel_run::handle(&runs, CancelRun { run }).await?;
     Ok(StatusCode::ACCEPTED)
 }

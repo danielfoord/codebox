@@ -7,26 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::Snapshot;
 use crate::use_cases::open_project::{self, OpenProject};
 use crate::use_cases::share_project::{self, ShareError, ShareProject};
-
-const STARTER_MAIN: &str = r#"mod greeting;
-
-fn main() {
-    println!("{}", greeting::hello("Codebox"));
-}
-"#;
-
-const STARTER_GREETING: &str = r#"pub fn hello(name: &str) -> String {
-    format!("Hello, {name}!")
-}
-"#;
-
-const STARTER_MANIFEST: &str = r#"[package]
-name = "playground"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-"#;
+use crate::use_cases::start_project::{self, StartProject};
 
 #[derive(Serialize)]
 struct EditorProps {
@@ -47,18 +28,10 @@ fn editor(project: ProjectProps) -> Page {
 
 /// `GET /`: a new project, from the starter files.
 pub async fn create() -> Page {
-    let file = |path: &str, content: &str| File {
-        path: path.into(),
-        content: content.into(),
-    };
     editor(ProjectProps {
         id: None,
         channel: None,
-        files: vec![
-            file("src/main.rs", STARTER_MAIN),
-            file("src/greeting.rs", STARTER_GREETING),
-            file("Cargo.toml", STARTER_MANIFEST),
-        ],
+        files: start_project::handle(StartProject),
     })
 }
 
