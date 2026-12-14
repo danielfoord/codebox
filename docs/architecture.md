@@ -250,6 +250,25 @@ Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). 
 - **gVisor is enforced.** Docker only starts and manages the containers; the runtime is what isolates them. The default `runc` runs user code on the host kernel, so the runner refuses to start with any runtime other than `runsc` unless `RUNNER_ALLOW_INSECURE_RUNTIME=true`. Only the local compose file sets that, because gVisor is Linux only (#62). CI runs the sandbox and worker tests under `runsc` (#35).
 - **Project mapping**: a project is one Cargo package: `Cargo.toml` plus `.rs` modules under `src/`, `src/main.rs` required, at most 50 files and 256 KiB.
 
+## Layers
+
+```mermaid
+flowchart LR
+    handlers["HTTP handlers<br/>src/http/handlers"] --> use_cases["Use cases<br/>src/use_cases"]
+    use_cases --> services["Services<br/>src/services"]
+    use_cases --> uow["Unit of work<br/>src/persistence"]
+    uow --> repositories["Repositories<br/>src/persistence/*.rs"]
+    repositories --> db[(Postgres)]
+```
+
+- **HTTP handlers** turn a request into a use case's command or query, and its outcome into a page, redirect or error. They hold no rules and never touch the database.
+- **Use cases** (`src/use_cases/`, one module per use case, each with a `handle`) are what the application does: sharing a project, opening one. They apply the rules, call services, and do all database work inside one unit of work.
+- **Services** (`src/services/`) do work that isn't the database's: rate limits, NATS for runs.
+- **The unit of work** (`persistence::unit_of_work`) owns one transaction. It commits when the use case returns `Ok`, and rolls back when it returns `Err`, refusals included. Framework writes made during it (rate-limit counters in the database cache store) join the same transaction.
+- **Repositories** are reached only through the unit of work, and their public methods are the whole contract between the application and the database. Clippy refuses model queries, the query builder, raw SQL and transactions anywhere but `src/persistence/` (`app/clippy.toml`); `src/models/` is exempt only because `#[model]` generates its finders there, and seeders and tests may read and write directly.
+
+Models (`src/models/`) are the rows' shapes and their own logic (a snapshot's content hash, for example), not a way to reach the database.
+
 ## Data model
 
 ```mermaid

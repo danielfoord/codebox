@@ -1,5 +1,11 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "#[model] generates the finders here, and factories create test rows"
+)]
+
 mod project;
 mod user;
 
-pub use project::{DAILY_BYTES, PER_HOUR, PER_MINUTE, Project, ProjectFactory, SaveError, Snapshot, is_project_id};
+pub use project::{ID_LENGTH, Project, ProjectFactory, Snapshot, is_project_id};
 pub use user::{User, UserFactory};

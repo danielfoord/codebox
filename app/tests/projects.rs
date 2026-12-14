@@ -1,5 +1,7 @@
 //! Shared snapshots: `POST /p` and `GET /p/{project}` (docs/architecture.md, *Persistence*).
 
+#![allow(clippy::disallowed_methods, reason = "the tests check what reached the table")]
+
 use app::models::Project;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -100,7 +102,7 @@ async fn projects_the_sandbox_would_refuse_are_not_shared(app: Application) {
 #[laravel::test]
 async fn an_address_may_share_ten_new_projects_a_minute(app: Application) {
     const VISITOR: [u8; 4] = [203, 0, 113, 7];
-    for n in 0..app::models::PER_MINUTE {
+    for n in 0..app::services::share_limits::PER_MINUTE {
         app.post("/p")
             .with_ip(VISITOR)
             .json(share(&format!("fn main() {{ {n}; }}\n")))
@@ -132,7 +134,7 @@ async fn an_address_may_share_ten_new_projects_a_minute(app: Application) {
 #[laravel::test]
 async fn new_projects_stop_at_the_daily_cap(app: Application) {
     Project::factory()
-        .state(|project, _| project.bytes(app::models::DAILY_BYTES as i32))
+        .state(|project, _| project.bytes(app::use_cases::share_project::DAILY_BYTES as i32))
         .create()
         .await
         .unwrap();

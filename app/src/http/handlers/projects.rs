@@ -4,7 +4,9 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Project, SaveError, Snapshot, is_project_id};
+use crate::models::Snapshot;
+use crate::use_cases::open_project::{self, OpenProject};
+use crate::use_cases::share_project::{self, ShareError, ShareProject};
 
 const STARTER_MAIN: &str = r#"mod greeting;
 
@@ -62,10 +64,9 @@ pub async fn create() -> Page {
 
 /// `GET /p/{project}`: a shared snapshot in the editor.
 pub async fn show(Params(id): Params<String>) -> laravel::Result<Page> {
-    if !is_project_id(&id) {
+    let Some(project) = open_project::handle(OpenProject { id }).await? else {
         return Err(laravel::abort(StatusCode::NOT_FOUND));
-    }
-    let project = Project::find_or_fail(id).await?;
+    };
     Ok(editor(ProjectProps {
         id: Some(project.id),
         channel: Some(project.content.channel),
@@ -91,13 +92,17 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
     let Ok(input) = serde_json::from_slice::<NewSnapshot>(body) else {
         invalid!(share => "That isn’t a project Codebox can share.");
     };
-    let snapshot = Snapshot {
-        channel: input.channel,
-        files: input.files,
+    let command = ShareProject {
+        snapshot: Snapshot {
+            channel: input.channel,
+            files: input.files,
+        },
+        parent: input.parent,
+        sharer: request.ip(),
     };
-    match Project::save(snapshot, input.parent, request.ip()).await {
+    match share_project::handle(command).await {
         Ok(project) => Ok(Redirect::to(format!("/p/{}", project.id))),
-        Err(SaveError::Failed(error)) => Err(error),
+        Err(ShareError::Failed(error)) => Err(error),
         Err(refused) => {
             let message = refused.to_string();
             invalid!(share => message);
