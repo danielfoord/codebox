@@ -45,7 +45,9 @@ async fn serves_the_precompressed_copy_the_browser_prefers(app: Application) {
         .assert_header("content-encoding", "br")
         .assert_header("content-type", "application/wasm")
         .assert_header("vary", "accept-encoding")
-        .assert_header("cache-control", "public, max-age=31536000, immutable");
+        .assert_header("cache-control", "public, max-age=31536000, immutable")
+        // Stateless (routes/stateless.rs): loading the session would consume errors flashed for the page.
+        .assert_header_missing("set-cookie");
 
     // Chrome offers brotli only over HTTPS.
     app.get("/analyzer/test-1a2b3c.wasm")
