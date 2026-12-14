@@ -254,34 +254,44 @@ Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). 
 
 ```mermaid
 erDiagram
-    projects ||--o{ project_files : contains
-    projects ||--o{ projects : "forked into"
+    projects ||--o{ projects : "changed into"
     projects {
-        string id PK "short nanoid"
-        string parent_id FK "nullable"
-        string title
-        string edition
+        string id PK "10 letters and digits"
+        string parent_id FK "nullable: the snapshot it was changed from"
+        jsonb content "channel and files"
+        string content_hash UK "SHA-256 of channel and files, sorted by path"
+        int bytes "size of the files"
+        string creator_ip_hash "SHA-256 of APP_KEY and the address"
         timestamp created_at
-        string creator_ip_hash
-    }
-    project_files {
-        string project_id PK, FK
-        string path PK
-        text content
     }
 ```
 
 `users` (the starter's table: name, email, password) is migrated but unused until accounts arrive; how projects belong to users is designed with that feature.
 
-Every save creates a new snapshot ID, so links never change. A fork is a save under a new ID with `parent_id` set. Runs aren't stored in Postgres: their events live in NATS for five minutes.
+A snapshot is read and written whole, so its files live in one `jsonb` column rather than a `project_files` table, and it has no title or edition: nothing sets a title, and the edition is in `Cargo.toml`. Runs aren't stored in Postgres: their events live in NATS for five minutes.
+
+### Persistence
+
+Snapshots are immutable and kept forever, so a link never changes or expires. Sharing the same channel and files again returns the existing snapshot's link; a share of an opened snapshot that changed records it as `parent_id`. `POST /p` validates the project as a run would (`codebox_protocol::Project::validate`) and refuses, as a `share` error on the editor, when:
+
+| Limit | Value | Why |
+|---|---|---|
+| New snapshots per address | 10 a minute, 200 an hour | Bursts of sharing fit; a script filling the disk doesn't. Re-sharing existing content stores nothing and isn't counted. Counters live in the cache store. |
+| New snapshot bytes, everyone | 1 GiB in any 24 hours | The cap on the database's growth: at most ~365 GB a year if it were always reached. Real use is far below it (a project is at most 256 KiB, typically ~1 KiB). |
+
+Each share costs one indexed lookup by hash, and for a new snapshot a sum over the last day's rows and one insert: no per-visitor process or memory. The address is stored only as a keyed hash, for cleaning up abuse.
+
+The app trusts `X-Forwarded-For` from any proxy (`trust_proxies(["*"])`), since only Caddy can reach it; otherwise every visitor would share Caddy's address and its limits.
+
+The run event stream and rust-analyzer's files are routed outside the `web` group (`routes/stateless.rs`): they need no session, and one loading between a redirect and its page would consume the errors the redirect flashed.
 
 ## Routes
 
 | Route | Purpose |
 |---|---|
 | `GET /` | New project with the starter files |
-| `GET /p/{id}` | Editor loaded with a snapshot |
-| `POST /p` | Save a snapshot, then redirect to `/p/{new_id}` |
+| `GET /p/{id}` | Editor loaded with a snapshot; 404 for unknown ids |
+| `POST /p` | Save a snapshot (or find the identical one), then redirect to `/p/{id}`; refusals return to the editor as a `share` error |
 | `POST /runs` | Validate and queue a run; `202 {run_id}`, or 422 / 429 |
 | `GET /runs/{id}/events` | SSE stream of the run's events, replayable with `Last-Event-ID` |
 | `POST /runs/{id}/cancel` | Stop the run |

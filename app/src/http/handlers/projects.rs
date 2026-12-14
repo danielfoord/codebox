@@ -1,5 +1,10 @@
+use codebox_protocol::{Channel, File};
 use laravel::inertia::{self, Page};
-use serde::Serialize;
+use laravel::prelude::*;
+use laravel::validation::invalid;
+use serde::{Deserialize, Serialize};
+
+use crate::models::{Project, SaveError, Snapshot, is_project_id};
 
 const STARTER_MAIN: &str = r#"mod greeting;
 
@@ -29,35 +34,73 @@ struct EditorProps {
 #[derive(Serialize)]
 struct ProjectProps {
     id: Option<String>,
-    files: Vec<ProjectFile>,
+    /// A snapshot's toolchain; a new project uses the visitor's last choice.
+    channel: Option<Channel>,
+    files: Vec<File>,
 }
 
-#[derive(Serialize)]
-struct ProjectFile {
-    path: &'static str,
-    content: &'static str,
+fn editor(project: ProjectProps) -> Page {
+    inertia::render("Editor", EditorProps { project })
 }
 
+/// `GET /`: a new project, from the starter files.
 pub async fn create() -> Page {
-    let files = vec![
-        ProjectFile {
-            path: "src/main.rs",
-            content: STARTER_MAIN,
-        },
-        ProjectFile {
-            path: "src/greeting.rs",
-            content: STARTER_GREETING,
-        },
-        ProjectFile {
-            path: "Cargo.toml",
-            content: STARTER_MANIFEST,
-        },
-    ];
+    let file = |path: &str, content: &str| File {
+        path: path.into(),
+        content: content.into(),
+    };
+    editor(ProjectProps {
+        id: None,
+        channel: None,
+        files: vec![
+            file("src/main.rs", STARTER_MAIN),
+            file("src/greeting.rs", STARTER_GREETING),
+            file("Cargo.toml", STARTER_MANIFEST),
+        ],
+    })
+}
 
-    inertia::render(
-        "Editor",
-        EditorProps {
-            project: ProjectProps { id: None, files },
-        },
-    )
+/// `GET /p/{project}`: a shared snapshot in the editor.
+pub async fn show(Params(id): Params<String>) -> laravel::Result<Page> {
+    if !is_project_id(&id) {
+        return Err(laravel::abort(StatusCode::NOT_FOUND));
+    }
+    let project = Project::find_or_fail(id).await?;
+    Ok(editor(ProjectProps {
+        id: Some(project.id),
+        channel: Some(project.content.channel),
+        files: project.content.files,
+    }))
+}
+
+/// The body of `POST /p`, from resources/js/lib/editor.svelte.ts.
+#[derive(Deserialize)]
+pub struct NewSnapshot {
+    #[serde(default)]
+    pub channel: Channel,
+    pub files: Vec<File>,
+    /// The snapshot the editor opened, when it opened one.
+    pub parent: Option<String>,
+}
+
+/// `POST /p`: saves the project as a snapshot (or finds the identical one) and opens it at its link. A refusal,
+/// whatever the reason, comes back as the `share` error on the editor, and the edits stay where they are.
+pub async fn store(request: Request) -> laravel::Result<Redirect> {
+    // Decoded with serde rather than Laravel's input parsing: the shapes come from codebox-protocol.
+    let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
+    let Ok(input) = serde_json::from_slice::<NewSnapshot>(body) else {
+        invalid!(share => "That isn’t a project Codebox can share.");
+    };
+    let snapshot = Snapshot {
+        channel: input.channel,
+        files: input.files,
+    };
+    match Project::save(snapshot, input.parent, request.ip()).await {
+        Ok(project) => Ok(Redirect::to(format!("/p/{}", project.id))),
+        Err(SaveError::Failed(error)) => Err(error),
+        Err(refused) => {
+            let message = refused.to_string();
+            invalid!(share => message);
+        }
+    }
 }

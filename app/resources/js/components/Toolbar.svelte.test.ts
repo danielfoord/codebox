@@ -14,7 +14,7 @@ let session: EditorSession;
 
 async function toolbar(viewport: { width: number; height: number }) {
     await page.viewport(viewport.width, viewport.height);
-    session = new EditorSession(() => ({ id: null, files: starter }), memoryStorage());
+    session = new EditorSession(() => ({ id: null, channel: null, files: starter }), memoryStorage());
     const props = { onreset: vi.fn(), onfiles: vi.fn() };
     const screen = await render(Toolbar, props, { wrapper: EditorFixture, wrapperProps: { session } });
     return { screen, ...props };
@@ -40,6 +40,16 @@ it('remembers the toolchain', async () => {
     expect(session.channel).toBe('nightly');
 });
 
+it('shares the project', async () => {
+    const { screen } = await toolbar(DESKTOP);
+    const share = vi.spyOn(session, 'share').mockImplementation(() => {});
+    await screen.getByRole('button', { name: 'Share' }).click();
+    expect(share).toHaveBeenCalledOnce();
+
+    session.sharing = true;
+    await expect.element(screen.getByRole('button', { name: 'Sharing…' })).toBeDisabled();
+});
+
 it('puts the rest behind More actions on a phone', async () => {
     const { screen, onfiles } = await toolbar(PHONE);
     await expect.element(screen.getByRole('button', { name: 'Build' })).not.toBeInTheDocument();
@@ -48,4 +58,9 @@ it('puts the rest behind More actions on a phone', async () => {
     await expect.element(screen.getByRole('menuitem', { name: 'Discard changes' })).not.toBeInTheDocument();
     await screen.getByRole('menuitem', { name: 'Files' }).click();
     expect(onfiles).toHaveBeenCalledOnce();
+
+    const share = vi.spyOn(session, 'share').mockImplementation(() => {});
+    await screen.getByRole('button', { name: 'More actions' }).click();
+    await screen.getByRole('menuitem', { name: 'Share' }).click();
+    expect(share).toHaveBeenCalledOnce();
 });

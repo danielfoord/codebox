@@ -153,6 +153,20 @@ export class Workspace {
         return null;
     }
 
+    /**
+     * Carries on from `previous`, the same project before it was shared: its open tabs, and its files if they
+     * were edited after `sent` went to be saved.
+     */
+    continueFrom(previous: Workspace, sent: ProjectFile[]): void {
+        const sentContent = new Map(sent.map((file) => [file.path, file.content]));
+        const edited =
+            previous.files.length !== sent.length ||
+            previous.files.some((file) => sentContent.get(file.path) !== file.content);
+        if (edited) this.files = $state.snapshot(previous.files);
+        this.tabs = previous.tabs.filter((path) => this.has(path));
+        this.active = previous.active && this.has(previous.active) ? previous.active : (this.tabs[0] ?? null);
+    }
+
     /** Serialized draft, or null when nothing differs from the saved project. Reads all state, so effects track it. */
     snapshotDraft(): string | null {
         if (!this.hasChanges) return null;

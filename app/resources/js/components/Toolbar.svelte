@@ -52,7 +52,9 @@
                 <Button variant="ghost" onclick={onreset}>Reset</Button>
             {/if}
             <Button disabled title="Coming soon"><Icon name="fork" size={14} />Fork</Button>
-            <Button variant="inverse" disabled title="Coming soon"><Icon name="share" size={14} />Share</Button>
+            <Button variant="inverse" disabled={editor.sharing} title="Save a snapshot and copy its link" onclick={() => editor.share()}>
+                <Icon name="share" size={14} />{editor.sharing ? 'Sharing…' : 'Share'}
+            </Button>
         </div>
     {/if}
 </header>
@@ -74,7 +76,9 @@
                 {#if editor.workspace.hasChanges}
                     <DropdownMenu.Item class={menuItem} onSelect={onreset}><Icon name="close" />Discard changes</DropdownMenu.Item>
                 {/if}
-                <DropdownMenu.Item class={[menuItem, 'opacity-40']} disabled><Icon name="share" />Share · coming soon</DropdownMenu.Item>
+                <DropdownMenu.Item class={menuItem} disabled={editor.sharing} onSelect={() => editor.share()}>
+                    <Icon name="share" />Share
+                </DropdownMenu.Item>
             </DropdownMenu.Content>
         </DropdownMenu.Portal>
     </DropdownMenu.Root>
