@@ -28,3 +28,10 @@ test('opens the files sheet from the menu', async ({ page }) => {
     await page.getByRole('button', { name: 'Done' }).click();
     await expect(tree).toBeHidden();
 });
+
+test('shares from the menu', async ({ page }) => {
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Share' }).click();
+    await expect(page).toHaveURL(/\/p\/[A-Za-z0-9]{10}$/);
+    await expect(page.getByRole('status').filter({ hasText: /Link copied|link is in the address bar/ })).toBeVisible();
+});

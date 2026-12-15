@@ -55,6 +55,29 @@ describe('Workspace', () => {
         expect(workspace.active).toBe('src/main.rs');
     });
 
+    it('carries tabs over to the shared snapshot it became', () => {
+        const before = new Workspace(null, starter, memoryStorage());
+        before.open('Cargo.toml');
+        const sent = $state.snapshot(before.files);
+
+        const after = new Workspace('abcdefghij', sent, memoryStorage());
+        after.continueFrom(before, sent);
+        expect(after.tabs).toEqual(['src/main.rs', 'Cargo.toml']);
+        expect(after.active).toBe('Cargo.toml');
+        expect(after.hasChanges).toBe(false);
+    });
+
+    it('keeps edits made while the snapshot was saving', () => {
+        const before = new Workspace(null, starter, memoryStorage());
+        const sent = $state.snapshot(before.files);
+        before.update('src/main.rs', 'fn main() { 2 }\n');
+
+        const after = new Workspace('abcdefghij', sent, memoryStorage());
+        after.continueFrom(before, sent);
+        expect(after.file('src/main.rs')?.content).toBe('fn main() { 2 }\n');
+        expect(after.isDirty('src/main.rs')).toBe(true);
+    });
+
     it('protects required files', () => {
         const workspace = new Workspace(null, starter, memoryStorage());
         expect(workspace.remove('src/main.rs')).toBe("src/main.rs can't be deleted");

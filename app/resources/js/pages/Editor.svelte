@@ -3,6 +3,7 @@
     import EditorTabs from '../components/EditorTabs.svelte';
     import FileTree from '../components/FileTree.svelte';
     import MonacoEditor from '../components/MonacoEditor.svelte';
+    import Notice from '../components/Notice.svelte';
     import OutputPanel from '../components/OutputPanel.svelte';
     import PanelError from '../components/PanelError.svelte';
     import PhoneNav from '../components/PhoneNav.svelte';
@@ -121,6 +122,8 @@
         <StatusBar />
     {/if}
 </div>
+
+<Notice />
 
 {#if phone}
     <div

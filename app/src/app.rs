@@ -17,7 +17,10 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<User>>();
         })
         .with_routing(|routing, _| {
-            routing.web(routes::web::routes).health("/up");
+            routing
+                .web(routes::web::routes)
+                .routes(routes::stateless::routes)
+                .health("/up");
         })
         .with_services(|app| {
             // Connected on first use; a failed connection fails that request and the next one retries.
@@ -27,6 +30,9 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .with_middleware(|middleware, _| {
+            // Only Caddy can reach the app (deploy/docker-compose.yml publishes no other port), so the proxy
+            // that calls it is trusted: rate limits then count each visitor's address, not Caddy's.
+            middleware.trust_proxies(["*"]);
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
