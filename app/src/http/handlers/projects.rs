@@ -2,13 +2,12 @@ use codebox_application::use_cases::open_project::{self, OpenProject};
 use codebox_application::use_cases::share_project::{self, ShareError, ShareProject, Sharing};
 use codebox_application::use_cases::start_project::{self, StartProject};
 use codebox_domain::{Channel, File, Snapshot};
-use codebox_infrastructure::addresses::Addresses;
-use codebox_infrastructure::persistence::Database;
-use codebox_infrastructure::rate_limits::RateLimits;
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
+
+use crate::services::{Fingerprints, Limits, Units};
 
 #[derive(Serialize)]
 struct EditorProps {
@@ -37,8 +36,8 @@ pub async fn create() -> Page {
 }
 
 /// `GET /p/{project}`: a shared snapshot in the editor.
-pub async fn show(Params(id): Params<String>) -> laravel::Result<Page> {
-    let Some(shared) = open_project::handle(&Database, OpenProject { id }).await? else {
+pub async fn show(units: Inject<Units>, Params(id): Params<String>) -> laravel::Result<Page> {
+    let Some(shared) = open_project::handle(&*units, OpenProject { id }).await? else {
         return Err(laravel::abort(StatusCode::NOT_FOUND));
     };
     Ok(editor(ProjectProps {
@@ -60,7 +59,12 @@ pub struct NewSnapshot {
 
 /// `POST /p`: saves the project as a snapshot (or finds the identical one) and opens it at its link. A refusal,
 /// whatever the reason, comes back as the `share` error on the editor, and the edits stay where they are.
-pub async fn store(request: Request) -> laravel::Result<Redirect> {
+pub async fn store(
+    units: Inject<Units>,
+    limits: Inject<Limits>,
+    addresses: Inject<Fingerprints>,
+    request: Request,
+) -> laravel::Result<Redirect> {
     // Decoded with serde rather than Laravel's input parsing: the shapes are the domain's.
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let Ok(input) = serde_json::from_slice::<NewSnapshot>(body) else {
@@ -75,9 +79,9 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
         sharer: request.ip(),
     };
     let sharing = Sharing {
-        units: &Database,
-        limits: &RateLimits,
-        addresses: &Addresses,
+        units: &*units,
+        limits: &*limits,
+        addresses: &*addresses,
     };
     match share_project::handle(sharing, command).await {
         Ok(shared) => Ok(Redirect::to(format!("/p/{}", shared.id))),

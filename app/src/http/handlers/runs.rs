@@ -4,10 +4,11 @@ use codebox_application::use_cases::cancel_run::{self, CancelRun};
 use codebox_application::use_cases::follow_run::{self, FollowRun};
 use codebox_application::use_cases::start_run::{self, StartRun, StartRunError};
 use codebox_domain::{Channel, File, Mode, RunId};
-use codebox_infrastructure::nats::runs::{FOLLOW_DEADLINE, Runs};
 use futures::StreamExt;
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
+
+use crate::services::{FOLLOW_DEADLINE, Runs};
 
 /// The name of the server-sent events a run streams. resources/js/lib/run.svelte.ts listens for it.
 pub const RUN_EVENT: &str = "run";
