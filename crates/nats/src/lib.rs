@@ -1,8 +1,13 @@
-//! Where runs travel in NATS. See docs/architecture.md, *NATS layout*.
+//! Runs over NATS JetStream, shared by the web app and the runner: where they travel (docs/architecture.md, *NATS
+//! layout*) and the client both use ([`Runs`]).
+
+mod runs;
+
+pub use runs::{CancelError, ConnectError, FOLLOW_DEADLINE, FollowError, PublishFailed, Runs};
 
 use std::time::Duration;
 
-use crate::messages::RunId;
+use codebox_domain::RunId;
 
 /// Work queue of pending jobs.
 pub const JOBS_STREAM: &str = "RUN_JOBS";
@@ -33,10 +38,8 @@ pub fn cancel_subject(run: &RunId) -> String {
     format!("runs.{run}.cancel")
 }
 
-#[cfg(feature = "jetstream")]
 pub use self::setup::*;
 
-#[cfg(feature = "jetstream")]
 mod setup {
     use async_nats::jetstream::consumer::{AckPolicy, PullConsumer, pull};
     use async_nats::jetstream::stream::{

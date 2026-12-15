@@ -1,3 +1,5 @@
+//! A run: what happens when a project is built, run, tested or formatted, as the runner reports it.
+
 use serde::{Deserialize, Serialize};
 
 use crate::project::{Channel, File, Mode};
@@ -8,15 +10,28 @@ crate::id::uuid_id! {
     RunId
 }
 
-/// Published by web to the job queue.
+/// A request to run a project: what web queues and a runner executes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunJob {
+pub struct RunRequest {
     pub run_id: RunId,
     pub mode: Mode,
-    /// Absent in jobs queued before channels existed, which were all stable.
+    /// Absent in requests queued before channels existed, which were all stable.
     #[serde(default)]
     pub channel: Channel,
     pub files: Vec<File>,
+}
+
+/// How long each stage of a run may take.
+pub mod limits {
+    use std::time::Duration;
+
+    /// Unpacking the project into the sandbox, and reading formatted sources back out.
+    pub const EXTRACT: Duration = Duration::from_secs(10);
+    pub const BUILD: Duration = Duration::from_secs(45);
+    pub const RUN: Duration = Duration::from_secs(10);
+    pub const FORMAT: Duration = Duration::from_secs(10);
+    /// Bytes of output kept per stream for a whole run; the rest is dropped and the run marked truncated.
+    pub const OUTPUT_BYTES: usize = 64 * 1024;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,14 +134,14 @@ mod tests {
     }
 
     #[test]
-    fn jobs_reject_invalid_run_ids_when_decoding() {
+    fn requests_reject_invalid_run_ids_when_decoding() {
         let job = json!({ "run_id": "runs.>", "mode": "run", "files": [] });
-        assert!(serde_json::from_value::<RunJob>(job).is_err());
+        assert!(serde_json::from_value::<RunRequest>(job).is_err());
     }
 
     #[test]
-    fn jobs_round_trip() {
-        let job = RunJob {
+    fn requests_round_trip() {
+        let job = RunRequest {
             run_id: RunId::generate(),
             mode: Mode::Test,
             channel: Channel::Nightly,
@@ -135,14 +150,15 @@ mod tests {
                 content: "fn main() {}".into(),
             }],
         };
-        let decoded: RunJob = serde_json::from_str(&serde_json::to_string(&job).unwrap()).unwrap();
+        let decoded: RunRequest =
+            serde_json::from_str(&serde_json::to_string(&job).unwrap()).unwrap();
         assert_eq!(decoded, job);
     }
 
     #[test]
-    fn jobs_without_a_channel_build_on_stable() {
+    fn requests_without_a_channel_build_on_stable() {
         let job = json!({ "run_id": RunId::generate(), "mode": "run", "files": [] });
-        let decoded: RunJob = serde_json::from_value(job).unwrap();
+        let decoded: RunRequest = serde_json::from_value(job).unwrap();
         assert_eq!(decoded.channel, Channel::Stable);
     }
 

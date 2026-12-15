@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use codebox_protocol::{File, OutputStream, RunEvent, Stage};
+use codebox_domain::{File, OutputStream, RunEvent, Stage};
 use codebox_runner::sandbox::Sandbox;
 
 /// SANDBOX_IMAGE and RUNNER_RUNTIME select the image and runtime (default: codebox-sandbox:dev, runc).

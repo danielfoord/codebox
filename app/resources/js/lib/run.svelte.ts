@@ -16,7 +16,7 @@ export interface Exited {
     truncated: boolean;
 }
 
-/** Why the platform couldn't finish a run: crates/protocol's `RunFailure`. */
+/** Why the platform couldn't finish a run: crates/domain's `RunFailure`. */
 export type ServerFailure =
     | 'sandbox_start'
     | 'sandbox_crashed'
@@ -36,7 +36,7 @@ export type Failure =
 /** The server-sent event name a run's events arrive under: `RUN_EVENT` in app/src/http/handlers/runs.rs. */
 export const RUN_EVENT = 'run';
 
-/** Events from `GET /runs/{id}/events`, as defined in crates/protocol. */
+/** Events from `GET /runs/{id}/events`, as defined in crates/domain. */
 export type RunEvent =
     | { type: 'queued' }
     | { type: 'stage'; stage: Stage }

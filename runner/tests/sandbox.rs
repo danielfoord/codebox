@@ -5,7 +5,7 @@ mod support;
 
 use std::time::Duration;
 
-use codebox_protocol::{Channel, Mode, Project, RunEvent, Stage};
+use codebox_domain::{Channel, Mode, Project, RunEvent, Stage};
 use codebox_runner::job::{RUN_LIMIT, run_job};
 use codebox_runner::output::OUTPUT_LIMIT;
 use support::{Run, containers, files, sandbox};
@@ -179,7 +179,7 @@ async fn streams_output_while_the_program_runs() {
     let first_at = run
         .timeline
         .iter()
-        .find(|(_, event)| matches!(event, codebox_protocol::RunEvent::Output { data, .. } if data.contains("first")))
+        .find(|(_, event)| matches!(event, codebox_domain::RunEvent::Output { data, .. } if data.contains("first")))
         .map(|(at, _)| *at)
         .expect("first line was sent");
     assert!(

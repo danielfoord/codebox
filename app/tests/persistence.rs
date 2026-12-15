@@ -1,80 +1,54 @@
-//! The unit of work and the project repository.
+//! The projects store: the queries behind sharing and opening snapshots.
 
-use app::models::{Project, Snapshot};
-use app::persistence::{NewProject, unit_of_work};
-use codebox_protocol::{Channel, File};
+use app::projects::store::{self, NewSnapshot};
+use codebox_domain::{Channel, File, Snapshot, SnapshotId};
 use laravel::testing::prelude::*;
 
-fn new_project(id: &str, main: &str) -> NewProject {
-    let content = Snapshot {
+fn snapshot(main: &str) -> Snapshot {
+    Snapshot {
         channel: Channel::Stable,
         files: vec![File {
             path: "src/main.rs".into(),
             content: main.into(),
         }],
-    };
-    NewProject {
-        id: id.into(),
-        parent_id: None,
-        content_hash: content.hash(),
-        bytes: content.bytes() as i32,
-        content,
-        creator_ip_hash: "0".repeat(64),
     }
 }
 
-async fn stored(id: &str) -> Option<Project> {
-    unit_of_work(async |unit| unit.projects().find(id).await).await.unwrap()
-}
-
-/// A use case's own refusal, as opposed to a database failure.
-#[derive(Debug)]
-enum Outcome {
-    Refused,
-    Failed(#[allow(dead_code, reason = "shown by unwrap")] laravel::Error),
-}
-
-impl From<laravel::Error> for Outcome {
-    fn from(error: laravel::Error) -> Self {
-        Outcome::Failed(error)
+fn new_snapshot(main: &str) -> NewSnapshot {
+    NewSnapshot {
+        parent: None,
+        snapshot: snapshot(main),
+        sharer: "0".repeat(64),
     }
 }
 
 #[laravel::test]
-async fn a_unit_that_succeeds_commits_its_writes(_app: Application) {
-    unit_of_work(async |unit| unit.projects().add(new_project("committed1", "fn main() {}")).await)
-        .await
-        .unwrap();
-    assert!(stored("committed1").await.is_some());
+async fn stored_snapshots_are_found_by_id_and_content(_app: Application) {
+    let shared = store::insert(new_snapshot("fn main() { 1; }")).await.unwrap();
+
+    assert_eq!(store::find(&shared.id).await.unwrap(), Some(shared.clone()));
+    assert!(store::exists(&shared.id).await.unwrap());
+    assert_eq!(
+        store::find_by_content(&snapshot("fn main() { 1; }")).await.unwrap(),
+        Some(shared)
+    );
 }
 
 #[laravel::test]
-async fn a_unit_that_fails_rolls_back_its_writes(_app: Application) {
-    let outcome: Result<(), Outcome> = unit_of_work(async |unit| {
-        unit.projects().add(new_project("rolledback", "fn main() {}")).await?;
-        Err(Outcome::Refused)
-    })
-    .await;
-    assert!(matches!(outcome, Err(Outcome::Refused)));
-    assert!(stored("rolledback").await.is_none());
+async fn inserting_content_already_stored_returns_the_stored_snapshot(_app: Application) {
+    let first = store::insert(new_snapshot("fn main() { 3; }")).await.unwrap();
+
+    // As a share that checked before the first was stored would: the insert loses, and gets the first back.
+    let again = store::insert(new_snapshot("fn main() { 3; }")).await.unwrap();
+    let bytes = store::bytes_stored_since(laravel::now().minus(1.day())).await.unwrap();
+
+    assert_eq!(again.id, first.id);
+    assert_eq!(bytes, "fn main() { 3; }".len() as i64);
 }
 
 #[laravel::test]
-async fn adding_content_already_stored_returns_the_stored_snapshot(_app: Application) {
-    unit_of_work(async |unit| unit.projects().add(new_project("firstsaved", "fn main() {}")).await)
-        .await
-        .unwrap();
-
-    // As a share that checked before the first was stored would: the insert loses, and the unit carries on.
-    let (project, bytes) = unit_of_work(async |unit| {
-        let projects = unit.projects();
-        let project = projects.add(new_project("lostarace0", "fn main() {}")).await?;
-        let bytes = projects.bytes_stored_since(laravel::now().minus(1.day())).await?;
-        Ok::<_, laravel::Error>((project, bytes))
-    })
-    .await
-    .unwrap();
-    assert_eq!(project.id, "firstsaved");
-    assert_eq!(bytes, "fn main() {}".len() as i64);
-    assert!(stored("lostarace0").await.is_none());
+async fn unknown_ids_are_not_found(_app: Application) {
+    let id = SnapshotId::parse("nosuchsnap").unwrap();
+    assert_eq!(store::find(&id).await.unwrap(), None);
+    assert!(!store::exists(&id).await.unwrap());
 }

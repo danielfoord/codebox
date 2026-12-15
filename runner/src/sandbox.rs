@@ -1,7 +1,7 @@
 use std::process::Stdio;
 use std::time::Duration;
 
-use codebox_protocol::{Channel, Project};
+use codebox_domain::{Channel, Project};
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
 
@@ -264,7 +264,7 @@ pub fn read_sources(archive: &[u8]) -> std::io::Result<std::collections::HashMap
 
 #[cfg(test)]
 mod tests {
-    use codebox_protocol::File;
+    use codebox_domain::File;
 
     use super::*;
 

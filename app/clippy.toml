@@ -1,30 +1,30 @@
-# Only src/persistence/ reaches the database (docs/architecture.md, *Layers*). Anywhere else, a model query, a
-# raw query or a transaction is refused, so the repositories stay the whole contract between the application
-# and the database. src/models/ is allowed too: #[model] generates the finders there.
+# Queries live only in store modules (src/projects/store.rs), whose functions are the whole contract between the app
+# and a table (docs/architecture.md, *Layers*). A model query, the query builder or raw SQL anywhere else is refused.
+# Laravel generates the models' finders as public methods, so module privacy alone can't keep them in.
 disallowed-methods = [
-    { path = "app::models::project::Project::query", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::all", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::find", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::find_or_fail", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::find_many", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::first_where", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::first_or_create", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::project::Project::update_or_create", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::query", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::all", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::find", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::find_or_fail", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::find_many", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::first_where", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::first_or_create", reason = "reach the database through a repository in src/persistence/" },
-    { path = "app::models::user::User::update_or_create", reason = "reach the database through a repository in src/persistence/" },
-    { path = "laravel::db::table", reason = "reach the database through a repository in src/persistence/" },
-    { path = "laravel::db::begin", reason = "reach the database through a repository in src/persistence/" },
-    { path = "laravel::db::transaction", reason = "reach the database through a repository in src/persistence/" },
-    { path = "laravel::db::connection", reason = "reach the database through a repository in src/persistence/" },
-    { path = "laravel::db::default_connection", reason = "reach the database through a repository in src/persistence/" },
+    { path = "app::models::project::Project::query", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::all", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::find", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::find_or_fail", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::find_many", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::first_where", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::first_or_create", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::project::Project::update_or_create", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::query", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::all", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::find", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::find_or_fail", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::find_many", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::first_where", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::first_or_create", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "app::models::user::User::update_or_create", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "laravel::db::table", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "laravel::db::begin", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "laravel::db::transaction", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "laravel::db::connection", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "laravel::db::default_connection", reason = "query the database only in a store module (such as src/projects/store.rs)" },
 ]
 disallowed-macros = [
-    { path = "laravel::db::query", reason = "reach the database through a repository in src/persistence/" },
-    { path = "laravel::model::create", reason = "reach the database through a repository in src/persistence/" },
+    { path = "laravel::db::query", reason = "query the database only in a store module (such as src/projects/store.rs)" },
+    { path = "laravel::model::create", reason = "query the database only in a store module (such as src/projects/store.rs)" },
 ]

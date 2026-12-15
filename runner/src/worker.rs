@@ -4,10 +4,8 @@ use std::time::Duration;
 
 use async_nats::jetstream::consumer::PullConsumer;
 use async_nats::jetstream::{self, AckKind};
-use codebox_protocol::nats::{
-    JOB_ACK_WAIT, cancel_subject, ensure_streams, events_subject, runners_consumer,
-};
-use codebox_protocol::{Project, RunEvent, RunFailure, RunId, RunJob};
+use codebox_domain::{Project, RunEvent, RunFailure, RunId, RunRequest};
+use codebox_nats::{JOB_ACK_WAIT, Runs, cancel_subject, runners_consumer};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::sync::{Semaphore, mpsc};
@@ -27,8 +25,7 @@ pub struct Worker {
 /// What a running job needs; cloned into each job's task.
 #[derive(Clone)]
 struct JobContext {
-    client: async_nats::Client,
-    js: jetstream::Context,
+    runs: Runs,
     sandbox: Sandbox,
 }
 
@@ -39,19 +36,11 @@ impl Worker {
         sandbox: Sandbox,
         concurrency: u32,
     ) -> Result<Self, async_nats::Error> {
-        let client = async_nats::ConnectOptions::new()
-            .retry_on_initial_connect()
-            .connect(url)
-            .await?;
-        let js = jetstream::new(client.clone());
-        let (jobs, _events) = ensure_streams(&js).await?;
-        let consumer = runners_consumer(&jobs).await?;
+        let options = async_nats::ConnectOptions::new().retry_on_initial_connect();
+        let runs = Runs::connect_with(url, options).await?;
+        let consumer = runners_consumer(runs.jobs()).await?;
         Ok(Self {
-            context: JobContext {
-                client,
-                js,
-                sandbox,
-            },
+            context: JobContext { runs, sandbox },
             consumer,
             slots: Arc::new(Semaphore::new(concurrency as usize)),
             concurrency,
@@ -119,7 +108,7 @@ impl Worker {
 impl JobContext {
     async fn handle(self, message: jetstream::Message) {
         let (message, acker) = message.split();
-        let job: RunJob = match serde_json::from_slice(&message.payload) {
+        let job: RunRequest = match serde_json::from_slice(&message.payload) {
             Ok(job) => job,
             Err(error) => {
                 tracing::warn!(%error, "dropping a malformed job");
@@ -168,13 +157,11 @@ impl JobContext {
     /// Publishes events to the run's subject in the order they are sent, each confirmed by JetStream.
     fn publisher(&self, run: &RunId) -> (mpsc::Sender<RunEvent>, tokio::task::JoinHandle<()>) {
         let (sender, mut receiver) = mpsc::channel::<RunEvent>(64);
-        let js = self.js.clone();
-        let subject = events_subject(run);
+        let runs = self.runs.clone();
+        let run = run.clone();
         let task = tokio::spawn(async move {
             while let Some(event) = receiver.recv().await {
-                let payload = serde_json::to_vec(&event).expect("events always serialize");
-                let published = async { js.publish(subject.clone(), payload.into()).await?.await };
-                if let Err(error) = published.await {
+                if let Err(error) = runs.publish(&run, &event).await {
                     tracing::warn!(%error, "publishing a run event failed");
                 }
             }
@@ -185,7 +172,7 @@ impl JobContext {
     /// Resolves when someone asks to cancel this run. Subscribed before the job starts, so an early
     /// cancel isn't missed.
     async fn cancel_signal(&self, run: &RunId) -> BoxFuture<'static, ()> {
-        match self.client.subscribe(cancel_subject(run)).await {
+        match self.runs.client().subscribe(cancel_subject(run)).await {
             Ok(mut requests) => Box::pin(async move {
                 if requests.next().await.is_none() {
                     std::future::pending::<()>().await;

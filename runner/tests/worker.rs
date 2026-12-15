@@ -7,8 +7,8 @@ mod support;
 use std::time::Duration;
 
 use async_nats::jetstream;
-use codebox_protocol::nats::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
-use codebox_protocol::{Channel, Mode, RunEvent, RunId, RunJob, Stage};
+use codebox_domain::{Channel, Mode, RunEvent, RunId, RunRequest, Stage};
+use codebox_nats::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
 use codebox_runner::worker::Worker;
 use futures::StreamExt;
 use support::{files, sandbox};
@@ -62,7 +62,7 @@ impl Client {
 
     /// Queues a job and returns a live feed of its events.
     async fn submit(&self, mode: Mode, main: &str) -> (RunId, async_nats::Subscriber) {
-        let job = RunJob {
+        let job = RunRequest {
             run_id: RunId::generate(),
             mode,
             channel: Channel::Stable,

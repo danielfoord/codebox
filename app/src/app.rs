@@ -1,11 +1,12 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use codebox_nats::Runs;
+
 use crate::config::services::Nats;
 use crate::http::middleware::HandleInertiaRequests;
 use crate::models::User;
 use crate::routes;
-use crate::services::runs::Runs;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 

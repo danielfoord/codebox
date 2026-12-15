@@ -1,6 +1,6 @@
-//! Starting a new project from the starter files.
+//! The files a new project starts with.
 
-use codebox_protocol::File;
+use codebox_domain::File;
 
 const STARTER_MAIN: &str = r#"mod greeting;
 
@@ -22,10 +22,8 @@ edition = "2024"
 [dependencies]
 "#;
 
-pub struct StartProject;
-
-/// The files a new project starts with: a binary with a module, so the editor shows more than one file.
-pub fn handle(_: StartProject) -> Vec<File> {
+/// A binary with a module, so the editor shows more than one file.
+pub fn files() -> Vec<File> {
     let file = |path: &str, content: &str| File {
         path: path.into(),
         content: content.into(),

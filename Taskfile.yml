@@ -46,12 +46,13 @@ tasks:
       - laravel migrate
 
   test:
-    desc: Run unit tests (app, protocol, runner, analyzer)
+    desc: Run unit tests (app, domain, nats, runner, analyzer)
     deps: [infra:up]
     cmds:
       - cd app && cargo test
       - cd app && npm test
-      - cd crates/protocol && cargo test --all-features
+      - cd crates/domain && cargo test
+      - cd crates/nats && cargo test
       - cd runner && cargo test
       - cd crates/analyzer && cargo test --release
 
@@ -82,15 +83,18 @@ tasks:
       - npm test
       - npm run build
 
-  # Protocol crate + runner, including the sandbox and NATS integration tests.
+  # The shared crates + the runner, including the sandbox and NATS integration tests.
   ci:runner:
     deps: [sandbox:build, infra:up]
     env:
       CI: 'true'
     cmds:
-      - cd crates/protocol && cargo fmt --check
-      - cd crates/protocol && cargo clippy --all-targets --all-features -- -D warnings
-      - cd crates/protocol && cargo test --all-features
+      - cd crates/domain && cargo fmt --check
+      - cd crates/domain && cargo clippy --all-targets -- -D warnings
+      - cd crates/domain && cargo test
+      - cd crates/nats && cargo fmt --check
+      - cd crates/nats && cargo clippy --all-targets -- -D warnings
+      - cd crates/nats && cargo test
       - cd runner && cargo fmt --check
       - cd runner && cargo clippy --all-targets -- -D warnings
       - cd runner && cargo test
@@ -143,7 +147,8 @@ tasks:
     cmds:
       - cd app && cargo fmt
       - cd app && npm run check:fix
-      - cd crates/protocol && cargo fmt
+      - cd crates/domain && cargo fmt
+      - cd crates/nats && cargo fmt
       - cd runner && cargo fmt
       - cd crates/analyzer && cargo fmt
 

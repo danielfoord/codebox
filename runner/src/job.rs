@@ -1,7 +1,10 @@
 use std::future::Future;
 use std::time::Duration;
 
-use codebox_protocol::{Channel, File, Mode, OutputStream, Project, RunEvent, RunFailure, Stage};
+pub use codebox_domain::run::limits::{
+    BUILD as BUILD_LIMIT, EXTRACT as EXTRACT_LIMIT, FORMAT as FORMAT_LIMIT, RUN as RUN_LIMIT,
+};
+use codebox_domain::{Channel, File, Mode, OutputStream, Project, RunEvent, RunFailure, Stage};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -9,10 +12,6 @@ use tokio::time::Instant;
 use crate::output::{Budget, pump};
 use crate::sandbox::{Container, Sandbox, Step, read_sources, source_tar};
 
-pub const EXTRACT_LIMIT: Duration = Duration::from_secs(10);
-pub const BUILD_LIMIT: Duration = Duration::from_secs(45);
-pub const RUN_LIMIT: Duration = Duration::from_secs(10);
-pub const FORMAT_LIMIT: Duration = Duration::from_secs(10);
 /// The most a formatted `src/` may weigh as a tar stream: the project limit, room for rustfmt to grow
 /// the sources, and tar's per-file headers.
 const EXPORT_LIMIT: u64 = 1024 * 1024;

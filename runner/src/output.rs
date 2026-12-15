@@ -1,13 +1,11 @@
 use std::time::Duration;
 
-use codebox_protocol::{OutputStream, RunEvent};
+pub use codebox_domain::run::limits::OUTPUT_BYTES as OUTPUT_LIMIT;
+use codebox_domain::{OutputStream, RunEvent};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout_at};
 
-/// Bytes of output kept per stream for a whole run; the rest is read and dropped so a job never
-/// blocks on a full pipe.
-pub const OUTPUT_LIMIT: usize = 64 * 1024;
 /// Output is sent once this much is buffered...
 const FLUSH_BYTES: usize = 4096;
 /// ...or this long after the first unsent byte, whichever comes first.

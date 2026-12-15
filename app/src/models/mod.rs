@@ -1,11 +1,14 @@
+//! The tables' rows, as Laravel models. Only the stores (such as `projects::store`) query them, mapping rows to and
+//! from the domain; clippy refuses a query anywhere else (`clippy.toml`).
+
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
-    reason = "#[model] generates the finders here, and factories create test rows"
+    reason = "the models' own definitions and factories"
 )]
 
-mod project;
-mod user;
+pub mod project;
+pub mod user;
 
-pub use project::{ID_LENGTH, Project, ProjectFactory, Snapshot, is_project_id};
+pub use project::{Content, Project, ProjectFactory};
 pub use user::{User, UserFactory};
