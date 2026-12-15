@@ -128,14 +128,15 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "async-nats",
- "codebox-application",
  "codebox-domain",
- "codebox-infrastructure",
+ "codebox-nats",
  "futures",
+ "hex",
  "laravel-rust",
  "mimalloc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror",
  "tokio",
  "tower",
@@ -990,17 +991,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
-name = "codebox-application"
-version = "0.1.0"
-dependencies = [
- "codebox-domain",
- "futures",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "codebox-domain"
 version = "0.1.0"
 dependencies = [
@@ -1014,21 +1004,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "codebox-infrastructure"
+name = "codebox-nats"
 version = "0.1.0"
 dependencies = [
  "async-nats",
- "codebox-application",
  "codebox-domain",
  "futures",
- "hex",
- "laravel-rust",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror",
- "tokio",
- "tracing",
 ]
 
 [[package]]

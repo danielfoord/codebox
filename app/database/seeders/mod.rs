@@ -1,7 +1,7 @@
 use laravel::db::seeder;
 use laravel::model::create;
 
-use codebox_infrastructure::persistence::models::User;
+use crate::models::User;
 
 #[seeder(default, without_events)]
 #[allow(clippy::disallowed_macros, reason = "seeders write development data directly")]

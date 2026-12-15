@@ -33,7 +33,7 @@ impl Snapshot {
 pub struct SnapshotId(String);
 
 impl SnapshotId {
-    /// 62^10 ids, so a random one never needs a second try in practice. The repository assigns them.
+    /// 62^10 ids, so a random one never needs a second try in practice. The store assigns them.
     pub const LENGTH: usize = 10;
 
     /// `None` for anything that couldn't be a snapshot's id, so it isn't looked up.

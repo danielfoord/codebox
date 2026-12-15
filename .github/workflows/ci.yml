@@ -57,21 +57,14 @@ jobs:
 
             - uses: Swatinem/rust-cache@v2
               with:
-                  workspaces: |
-                      app
-                      crates/infrastructure
+                  workspaces: app
                   cache-on-failure: true
 
-            # The infrastructure crate with its web adapters too: they build on Laravel, as the app does.
             - name: Lint
-              run: |
-                  cargo clippy --all-targets -- -D warnings
-                  cd ../crates/infrastructure && cargo clippy --all-targets --all-features -- -D warnings
+              run: cargo clippy --all-targets -- -D warnings
 
             - name: Test
-              run: |
-                  cargo test
-                  cd ../crates/infrastructure && cargo test --all-features
+              run: cargo test
 
     runner:
         name: Runner
@@ -109,31 +102,27 @@ jobs:
               run: |
                   cargo fmt --check
                   (cd ../crates/domain && cargo fmt --check)
-                  (cd ../crates/application && cargo fmt --check)
-                  cd ../crates/infrastructure && cargo fmt --check
+                  cd ../crates/nats && cargo fmt --check
 
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: |
                       runner
                       crates/domain
-                      crates/application
-                      crates/infrastructure
+                      crates/nats
                   cache-on-failure: true
 
             - name: Lint
               run: |
                   cargo clippy --all-targets -- -D warnings
                   (cd ../crates/domain && cargo clippy --all-targets -- -D warnings)
-                  (cd ../crates/application && cargo clippy --all-targets -- -D warnings)
-                  cd ../crates/infrastructure && cargo clippy --all-targets --features runner -- -D warnings
+                  cd ../crates/nats && cargo clippy --all-targets -- -D warnings
 
             - name: Unit tests
               run: |
                   cargo test
                   (cd ../crates/domain && cargo test)
-                  (cd ../crates/application && cargo test)
-                  cd ../crates/infrastructure && cargo test --features runner
+                  cd ../crates/nats && cargo test
 
             - uses: docker/setup-buildx-action@v4
 
@@ -147,8 +136,7 @@ jobs:
                   cache-to: type=gha,scope=sandbox,mode=max
 
             - name: Sandbox and NATS integration tests (gVisor)
-              working-directory: crates/infrastructure
-              run: cargo test --features runner --test sandbox --test worker -- --ignored
+              run: cargo test --test sandbox --test worker -- --ignored
               env:
                   RUNNER_RUNTIME: runsc
 

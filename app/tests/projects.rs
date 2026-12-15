@@ -2,7 +2,7 @@
 
 #![allow(clippy::disallowed_methods, reason = "the tests check what reached the table")]
 
-use codebox_infrastructure::persistence::models::Project;
+use app::models::Project;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 

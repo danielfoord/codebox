@@ -3,8 +3,7 @@
 !app
 !crates/analyzer
 !crates/domain
-!crates/application
-!crates/infrastructure
+!crates/nats
 !sandbox/Cargo.toml
 !sandbox/Cargo.lock
 !sandbox/src
@@ -22,7 +21,6 @@ app/storage/framework/sessions/*
 app/bootstrap/ssr
 app/.agents
 crates/domain/target
-crates/application/target
-crates/infrastructure/target
+crates/nats/target
 crates/analyzer/target
 crates/analyzer/.devbox

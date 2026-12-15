@@ -1,13 +1,8 @@
-//! The database adapter the app wires (`services::Units`): units of work and the project repository.
+//! The projects store: the queries behind sharing and opening snapshots.
 
-use std::time::Duration;
-
-use app::services::Units;
-use codebox_application::ports::{NewSnapshot, ProjectRepository, UnitOfWork, UnitsOfWork};
-use codebox_domain::{Channel, File, SharedSnapshot, Snapshot, SnapshotId};
+use app::projects::store::{self, NewSnapshot};
+use codebox_domain::{Channel, File, Snapshot, SnapshotId};
 use laravel::testing::prelude::*;
-
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn snapshot(main: &str) -> Snapshot {
     Snapshot {
@@ -27,42 +22,26 @@ fn new_snapshot(main: &str) -> NewSnapshot {
     }
 }
 
-async fn stored(main: &str) -> Option<SharedSnapshot> {
-    let mut unit = Units::default().begin().await.unwrap();
-    unit.projects().find_by_content(&snapshot(main)).await.unwrap()
+#[laravel::test]
+async fn stored_snapshots_are_found_by_id_and_content(_app: Application) {
+    let shared = store::insert(new_snapshot("fn main() { 1; }")).await.unwrap();
+
+    assert_eq!(store::find(&shared.id).await.unwrap(), Some(shared.clone()));
+    assert!(store::exists(&shared.id).await.unwrap());
+    assert_eq!(
+        store::find_by_content(&snapshot("fn main() { 1; }")).await.unwrap(),
+        Some(shared)
+    );
 }
 
 #[laravel::test]
-async fn a_committed_unit_keeps_its_writes(_app: Application) {
-    let mut unit = Units::default().begin().await.unwrap();
-    let shared = unit.projects().add(new_snapshot("fn main() { 1; }")).await.unwrap();
-    unit.commit().await.unwrap();
+async fn inserting_content_already_stored_returns_the_stored_snapshot(_app: Application) {
+    let first = store::insert(new_snapshot("fn main() { 3; }")).await.unwrap();
 
-    assert_eq!(stored("fn main() { 1; }").await, Some(shared.clone()));
-    let mut unit = Units::default().begin().await.unwrap();
-    assert_eq!(unit.projects().find(&shared.id).await.unwrap(), Some(shared));
-}
+    // As a share that checked before the first was stored would: the insert loses, and gets the first back.
+    let again = store::insert(new_snapshot("fn main() { 3; }")).await.unwrap();
+    let bytes = store::bytes_stored_since(laravel::now().minus(1.day())).await.unwrap();
 
-#[laravel::test]
-async fn a_rolled_back_unit_discards_its_writes(_app: Application) {
-    let mut unit = Units::default().begin().await.unwrap();
-    unit.projects().add(new_snapshot("fn main() { 2; }")).await.unwrap();
-    unit.rollback().await.unwrap();
-
-    assert_eq!(stored("fn main() { 2; }").await, None);
-}
-
-#[laravel::test]
-async fn adding_content_already_stored_returns_the_stored_snapshot(_app: Application) {
-    let mut unit = Units::default().begin().await.unwrap();
-    let first = unit.projects().add(new_snapshot("fn main() { 3; }")).await.unwrap();
-    unit.commit().await.unwrap();
-
-    // As a share that checked before the first was stored would: the insert loses, and the unit carries on.
-    let mut unit = Units::default().begin().await.unwrap();
-    let mut projects = unit.projects();
-    let again = projects.add(new_snapshot("fn main() { 3; }")).await.unwrap();
-    let bytes = projects.bytes_stored_within(DAY).await.unwrap();
     assert_eq!(again.id, first.id);
     assert_eq!(bytes, "fn main() { 3; }".len() as i64);
 }
@@ -70,7 +49,6 @@ async fn adding_content_already_stored_returns_the_stored_snapshot(_app: Applica
 #[laravel::test]
 async fn unknown_ids_are_not_found(_app: Application) {
     let id = SnapshotId::parse("nosuchsnap").unwrap();
-    let mut unit = Units::default().begin().await.unwrap();
-    assert_eq!(unit.projects().find(&id).await.unwrap(), None);
-    assert!(!unit.projects().exists(&id).await.unwrap());
+    assert_eq!(store::find(&id).await.unwrap(), None);
+    assert!(!store::exists(&id).await.unwrap());
 }

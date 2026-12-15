@@ -1,14 +1,12 @@
 //! `POST /runs`, `GET /runs/{run}/events` and `POST /runs/{run}/cancel`.
 
-use codebox_application::use_cases::cancel_run::{self, CancelRun};
-use codebox_application::use_cases::follow_run::{self, FollowRun};
-use codebox_application::use_cases::start_run::{self, StartRun, StartRunError};
 use codebox_domain::{Channel, File, Mode, RunId};
+use codebox_nats::{FOLLOW_DEADLINE, Runs};
 use futures::StreamExt;
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
 
-use crate::services::{FOLLOW_DEADLINE, Runs};
+use crate::runs::StartError;
 
 /// The name of the server-sent events a run streams. resources/js/lib/run.svelte.ts listens for it.
 pub const RUN_EVENT: &str = "run";
@@ -34,15 +32,15 @@ pub enum StoreError {
     #[error("Invalid run request: {0}")]
     Malformed(#[from] serde_json::Error),
     #[error(transparent)]
-    Start(#[from] StartRunError),
+    Start(#[from] StartError),
 }
 
 impl StoreError {
     fn status(&self) -> StatusCode {
         match self {
-            StoreError::Malformed(_) | StoreError::Start(StartRunError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
-            StoreError::Start(StartRunError::QueueFull) => StatusCode::TOO_MANY_REQUESTS,
-            StoreError::Start(StartRunError::Unavailable(_)) => StatusCode::SERVICE_UNAVAILABLE,
+            StoreError::Malformed(_) | StoreError::Start(StartError::Invalid(_)) => StatusCode::UNPROCESSABLE_ENTITY,
+            StoreError::Start(StartError::QueueFull) => StatusCode::TOO_MANY_REQUESTS,
+            StoreError::Start(StartError::Unavailable(_)) => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -60,12 +58,7 @@ pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(Sta
     // Decoded with serde rather than Laravel's input parsing: the shapes are the domain's.
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let input: NewRun = serde_json::from_slice(body).map_err(|error| StoreError::from(error).refuse())?;
-    let command = StartRun {
-        mode: input.mode,
-        channel: input.channel,
-        files: input.files,
-    };
-    let run_id = start_run::handle(&*runs, &*runs, command)
+    let run_id = crate::runs::start(&runs, input.mode, input.channel, input.files)
         .await
         .map_err(|error| StoreError::from(error).refuse())?;
     Ok((StatusCode::ACCEPTED, Json(Queued { run_id })))
@@ -75,21 +68,13 @@ pub async fn store(runs: Inject<Runs>, request: Request) -> laravel::Result<(Sta
 /// reconnecting browser (`Last-Event-ID`) resumes where it left off. Ends after the final event.
 pub async fn events(runs: Inject<Runs>, Params(run): Params<RunId>, request: Request) -> laravel::Result<EventStream> {
     let after = request.header(LAST_EVENT_ID).and_then(|id| id.parse::<u64>().ok());
-    let Some(updates) = follow_run::handle(
-        &*runs,
-        FollowRun {
-            run,
-            after,
-            deadline: FOLLOW_DEADLINE,
-        },
-    )
-    .await?
-    else {
+    if !runs.exists(&run).await {
         return Err(laravel::abort(StatusCode::NOT_FOUND));
-    };
+    }
+    let log = runs.follow(&run, after).await?;
 
     Ok(EventStream::channel(async move |sse| {
-        let mut updates = updates;
+        let mut updates = std::pin::pin!(crate::runs::follow(log, FOLLOW_DEADLINE));
         while let Some(update) = updates.next().await {
             let update = update?;
             let event = Event::new(RUN_EVENT, Json(update.event));
@@ -105,6 +90,6 @@ pub async fn events(runs: Inject<Runs>, Params(run): Params<RunId>, request: Req
 
 /// Asks the runner to stop the run. Accepted even if it already ended.
 pub async fn cancel(runs: Inject<Runs>, Params(run): Params<RunId>) -> laravel::Result<StatusCode> {
-    cancel_run::handle(&*runs, CancelRun { run }).await?;
+    runs.cancel(&run).await?;
     Ok(StatusCode::ACCEPTED)
 }
