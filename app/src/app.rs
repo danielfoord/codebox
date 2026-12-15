@@ -1,21 +1,16 @@
+use codebox_postgres::setup::{self, Users};
 use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia, model};
+use laravel::{Application, inertia};
 
-use codebox_nats::Runs;
-
-use crate::config::services::Nats;
 use crate::http::middleware::HandleInertiaRequests;
-use crate::models::User;
-use crate::routes;
-
-laravel::db::migrations!(fn migrations = "database/migrations");
+use crate::{routes, services};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_migrations(migrations())
-        .with_schema(laravel::db::schema!("database/schema"))
+        .with_migrations(setup::migrations())
+        .with_schema(setup::schema())
         .with_auth(|auth, _| {
-            auth.session::<model::Users<User>>();
+            auth.session::<Users>();
         })
         .with_routing(|routing, _| {
             routing
@@ -23,13 +18,7 @@ pub fn configure() -> ApplicationBuilder {
                 .routes(routes::stateless::routes)
                 .health("/up");
         })
-        .with_services(|app| {
-            // Connected on first use; a failed connection fails that request and the next one retries.
-            app.singleton(async |app| {
-                let url = app.config().section::<Nats>().url.clone();
-                Ok(Runs::connect(&url).await?)
-            });
-        })
+        .with_services(services::register)
         .with_middleware(|middleware, _| {
             // Only Caddy can reach the app (deploy/docker-compose.yml publishes no other port), so the proxy
             // that calls it is trusted: rate limits then count each visitor's address, not Caddy's.

@@ -117,6 +117,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebox-application"
+version = "0.1.0"
+dependencies = [
+ "codebox-domain",
+ "futures",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "codebox-docker"
+version = "0.1.0"
+dependencies = [
+ "codebox-application",
+ "codebox-domain",
+ "tar",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "codebox-domain"
 version = "0.1.0"
 dependencies = [
@@ -134,6 +157,7 @@ name = "codebox-nats"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "codebox-application",
  "codebox-domain",
  "futures",
  "serde_json",
@@ -145,12 +169,12 @@ name = "codebox-runner"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "codebox-application",
+ "codebox-docker",
  "codebox-domain",
  "codebox-nats",
  "futures",
  "serde_json",
- "tar",
- "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",

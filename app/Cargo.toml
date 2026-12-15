@@ -10,16 +10,15 @@ publish = false
 name = "app"
 
 [dependencies]
+codebox-application = { path = "../crates/application" }
 codebox-domain = { path = "../crates/domain" }
-codebox-nats = { path = "../crates/nats" }
+codebox-nats = { path = "../crates/infrastructure/nats" }
+codebox-postgres = { path = "../crates/infrastructure/postgres" }
 futures = "0.3.34"
-# Shares are attributed to a keyed SHA-256 of the address (projects::limits).
-hex = "0.4"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "time"] }
 # The versions laravel-rust uses: rust-analyzer's files are served precompressed (handlers/analyzer_files.rs).

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_nats::jetstream;
 use codebox_domain::{Channel, Mode, RunEvent, RunId, RunRequest, Stage};
-use codebox_nats::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
+use codebox_nats::setup::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
 use codebox_runner::worker::Worker;
 use futures::StreamExt;
 use support::{files, sandbox};

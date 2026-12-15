@@ -1,10 +1,12 @@
+//! `GET /`, `GET /p/{project}` and `POST /p`.
+
+use codebox_application::projects::{self, ShareError};
 use codebox_domain::{Channel, File, Snapshot};
+use codebox_postgres::{PgSharers, PgSnapshots};
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
-
-use crate::projects::{self, ShareError, starter};
 
 #[derive(Serialize)]
 struct EditorProps {
@@ -28,13 +30,16 @@ pub async fn create() -> Page {
     editor(ProjectProps {
         id: None,
         channel: None,
-        files: starter::files(),
+        files: projects::start(),
     })
 }
 
 /// `GET /p/{project}`: a shared snapshot in the editor.
-pub async fn show(Params(id): Params<String>) -> laravel::Result<Page> {
-    let Some(shared) = projects::open(&id).await? else {
+pub async fn show(
+    snapshots: Inject<PgSnapshots>,
+    Params(id): Params<String>,
+) -> laravel::Result<Page> {
+    let Some(shared) = projects::open(&*snapshots, &id).await? else {
         return Err(laravel::abort(StatusCode::NOT_FOUND));
     };
     Ok(editor(ProjectProps {
@@ -56,9 +61,16 @@ pub struct NewSnapshot {
 
 /// `POST /p`: saves the project as a snapshot (or finds the identical one) and opens it at its link. A refusal,
 /// whatever the reason, comes back as the `share` error on the editor, and the edits stay where they are.
-pub async fn store(request: Request) -> laravel::Result<Redirect> {
+pub async fn store(
+    snapshots: Inject<PgSnapshots>,
+    sharers: Inject<PgSharers>,
+    request: Request,
+) -> laravel::Result<Redirect> {
     // Decoded with serde rather than Laravel's input parsing: the shapes are the domain's.
-    let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
+    let body = request
+        .content()
+        .map(|bytes| bytes.as_ref())
+        .unwrap_or_default();
     let Ok(input) = serde_json::from_slice::<NewSnapshot>(body) else {
         invalid!(share => "That isn’t a project Codebox can share.");
     };
@@ -66,9 +78,17 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
         channel: input.channel,
         files: input.files,
     };
-    match projects::share(snapshot, input.parent.as_deref(), request.ip()).await {
+    match projects::share(
+        &*snapshots,
+        &*sharers,
+        snapshot,
+        input.parent.as_deref(),
+        request.ip(),
+    )
+    .await
+    {
         Ok(shared) => Ok(Redirect::to(format!("/p/{}", shared.id))),
-        Err(ShareError::Failed(error)) => Err(error),
+        Err(ShareError::Unavailable(error)) => Err(error.into()),
         Err(refused) => {
             let message = refused.to_string();
             invalid!(share => message);

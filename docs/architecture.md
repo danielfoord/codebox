@@ -252,37 +252,61 @@ Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). 
 
 ## Layers
 
-Crates are drawn where code is shared or compiled separately, not per layer. Inside the app, code is grouped by feature, and the boundaries that matter are module privacy and plain functions.
+Clean architecture, with one crate per layer, so the compiler enforces the dependency rule: code depends inward only.
 
 ```mermaid
 flowchart LR
-    app["app<br/>web"] --> domain["codebox-domain<br/>crates/domain"]
-    app --> nats["codebox-nats<br/>crates/nats"]
-    runner["runner"] --> domain
+    app["app<br/>web: presentation"] --> application
+    runner["runner<br/>worker: presentation"] --> application
+    app --> postgres["codebox-postgres<br/>crates/infrastructure/postgres"]
+    app --> nats["codebox-nats<br/>crates/infrastructure/nats"]
     runner --> nats
-    nats --> domain
-    app --> db[(Postgres)]
-    runner --> docker[(Docker + gVisor)]
+    runner --> docker["codebox-docker<br/>crates/infrastructure/docker"]
+    postgres --> application
+    nats --> application
+    docker --> application
+    application["codebox-application<br/>crates/application"] --> domain["codebox-domain<br/>crates/domain"]
 ```
 
-- **`crates/domain` (codebox-domain)** holds the rules and values the app and the runner share, with no IO:
-  - projects: what a valid one is (`Project::validate`, which returns a validated project; the limits; the crate allowlist embedded from `sandbox/Cargo.toml`);
-  - runs: `RunId`, `RunRequest`, `RunEvent`, `RunFailure`, and each stage's time and output limits (`run::limits`);
-  - snapshots: the content hash and id format;
-  - sharing: the per-address allowance, and the daily cap as a pure rule (`within_daily_cap`).
+| Layer | Crate | Holds | Depends on |
+|---|---|---|---|
+| Domain | `crates/domain` | Entities, values and rules. No IO, no async, no framework | nothing of ours |
+| Application | `crates/application` | Use cases, and the ports (traits) they need | domain |
+| Infrastructure | `crates/infrastructure/<technology>` | Adapters: the ports implemented on one technology each | application, domain |
+| Presentation | `app`, `runner` | What drives the use cases (HTTP, the job queue), and the composition root that picks the adapters | all of the above |
 
-  Rules are plain functions over values, so they're tested without a database or a fake. Both sides validate a project: the runner doesn't trust the queue.
-- **`crates/nats` (codebox-nats)** is runs over NATS JetStream: the layout (subjects, streams and their limits, setup) and `Runs`, the client both sides use to queue runs, publish and follow their events, and cancel them.
-- **The app** (`app/src/`):
-  - `projects/`: starting, sharing and opening projects. `share` gathers the facts (stored content, parent, rate limit, today's bytes), applies the domain's rules, and stores the snapshot.
-  - `projects/store.rs`: the only code that queries `projects`. Its functions take and return domain types, and are the whole contract between the app and the table. The other stores will sit beside the features that own them.
-  - `runs.rs`: starting a run (validate, publish `queued`, queue it, publish `failed` if it can't be queued) and following one. `follow` is generic over any stream of events, so the deadline rule is tested with a plain stream and paused time.
-  - `http/handlers/`: turn a request into a call and its result into a page, redirect or error.
-  - `models/`: the tables' rows, mapped to and from the domain in the stores.
-- **The runner** (`runner/src/`): `worker` pulls requests and keeps their delivery alive, `job` drives a project through the sandbox's steps within the limits, `sandbox` runs Docker containers under gVisor, and `output` pumps their streams into events.
-- **Enforcement:** Laravel generates the models' finders as public methods, so module privacy can't keep queries in the stores. Clippy refuses model queries, the query builder, raw SQL and transactions anywhere else (`app/clippy.toml`). Only the models' own definitions and factories, the seeders and tests are exempt.
+Infrastructure is split by technology, so each binary links only what it uses: web never links Docker, and the runner never links Postgres.
 
-Sharing needs no transaction: every refusal comes before the one write, and a share that races another to the same content gets the stored snapshot back (`first_or_create`).
+### The same features in every layer
+
+Every layer is organised by the same features, under the same names: `projects` and `runs`. Each layer has one fixed shape for a feature, so where code lives follows from what it is.
+
+| Layer | projects | runs |
+|---|---|---|
+| Domain | `domain/src/projects.rs` | `domain/src/runs.rs` |
+| Application | `application/src/projects/` | `application/src/runs/` |
+| Infrastructure | `postgres/src/projects.rs` | `nats/src/runs.rs`, `docker/src/runs.rs` |
+| Presentation | `app/src/http/handlers/projects.rs` | `app/src/http/handlers/runs.rs`, `runner/src/worker.rs` |
+
+- **Domain:** one file per feature. Its limits are in `<feature>::limits` (`projects::limits`, `runs::limits`).
+- **Application:** a folder per feature: `mod.rs` declares and re-exports, `ports.rs` holds the traits, and every use case has a file of its own (`projects/share.rs`, `runs/execute.rs`), with its error type beside it. Use cases are plain async functions that take the ports they need: `projects::share(&snapshots, &sharers, snapshot, parent, sharer)`.
+- **Infrastructure:** a crate per technology, named for it: `lib.rs`, one file per feature it serves, and `setup.rs` for what the technology needs before the features can use it (migrations, streams, the runtime check). Adapters are named for the technology too: `PgSnapshots`, `NatsRuns`, `DockerSandbox`.
+- **Presentation:** handlers call use cases, never ports or adapters' own methods, and stay thin: parse, call, map the result. `app/src/services.rs` and `runner/src/main.rs` are the composition roots: the only places that build adapters.
+- **`lib.rs` and `mod.rs`** declare modules and re-export; they hold no logic.
+- **Tests:** unit tests sit beside the code in `#[cfg(test)] mod tests`. Each crate's `tests/<feature>.rs` tests its public API: the application's use cases against in-memory fakes of the ports (`tests/support`), each adapter against its real system, and the app over HTTP.
+
+### Ports
+
+- A port is a trait in the application, with `async fn`-style methods that return `impl Future + Send`, so adapters write plain `async fn`, and use cases take `&impl Port`: static dispatch, no `dyn`, no boxing.
+- A trait exists because the use cases are tested against fakes of it: every port has two implementations, the adapter and the fake.
+- Each port method is one atomic operation, so no use case needs a transaction or unit of work. Sharing needs none: every refusal comes before the one write, and a share that races another to the same content gets the stored snapshot back (`Snapshots::insert`, a `first_or_create` on the unique content hash). An operation that ever needs several writes to be atomic gets one port method, with the transaction inside the adapter.
+- Errors are typed. A use case that branches on a failure gets a port error enum for it (`EnqueueError::Full`); anything else from outside is `Unavailable`, which carries the adapter's error as its source.
+
+### Enforcement
+
+- **The dependency rule:** crate dependencies. The application can't name Laravel, NATS or Docker, because it doesn't depend on them.
+- **Queries only in the postgres crate:** its models are a private module, so nothing outside it can query them. Clippy refuses Laravel's query builder, raw SQL and transactions in the app (`app/clippy.toml`).
+- **Migrations in the postgres crate:** `crates/infrastructure/postgres/database/{migrations,schema}` is the only copy. Laravel's commands write to the app's `database/`, so `app/database/migrations` and `app/database/schema` are symlinks to it.
 
 ## Data model
 
@@ -335,14 +359,17 @@ The run event stream and rust-analyzer's files are routed outside the `web` grou
 ## Repository layout
 
 ```
-app/              Laravel for Rust app (Inertia + Svelte pages); see app/AGENTS.md
-runner/           Job worker: JetStream consumer + sandbox orchestration
-crates/domain/    Shared rules: projects, runs, snapshots, sharing; no IO
-crates/nats/      Runs over NATS JetStream: the layout and the client
-crates/analyzer/  rust-analyzer for the browser: wasm language server, and `extract`, which packs sources
-sandbox/          Job image: toolchain + pre-compiled allowlisted crates
-deploy/           Production docker compose, Caddyfile, deploy.sh
-docs/             This document
+app/                             Web: presentation (HTTP, Inertia + Svelte pages) and composition root; see app/AGENTS.md
+runner/                          Runner: presentation (the job queue's worker) and composition root
+crates/domain/                   Domain: projects (snapshots, sharing limits) and runs; no IO
+crates/application/              Application: the use cases and their ports
+crates/infrastructure/postgres/  Postgres through Laravel: snapshots, sharing limits, models, migrations
+crates/infrastructure/nats/      NATS JetStream: the run queue, event log and cancel requests
+crates/infrastructure/docker/    Docker: sandbox containers under gVisor
+crates/analyzer/                 rust-analyzer for the browser: wasm language server, and `extract`, which packs sources
+sandbox/                         Job image: toolchain + pre-compiled allowlisted crates
+deploy/                          Production docker compose, Caddyfile, deploy.sh
+docs/                            This document
 compose.yaml (local infra), Taskfile.yml, mprocs.yaml, devbox.json, rust-toolchain.toml
 ```
 

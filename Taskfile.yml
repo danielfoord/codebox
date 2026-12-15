@@ -1,6 +1,13 @@
 # Common tasks. Run inside `devbox shell` (it provides every tool used here). `task --list` shows them all.
 version: '3'
 
+# The Rust crates, by who builds them (docs/architecture.md, *Layers*). Each has its own Cargo.lock and target/.
+vars:
+  # The web app's: its Postgres adapter.
+  WEB_CRATES: [crates/infrastructure/postgres]
+  # Shared by web and the runner, and the runner's own.
+  RUNNER_CRATES: [crates/domain, crates/application, crates/infrastructure/nats, crates/infrastructure/docker, runner]
+
 tasks:
   default:
     cmds:
@@ -46,14 +53,15 @@ tasks:
       - laravel migrate
 
   test:
-    desc: Run unit tests (app, domain, nats, runner, analyzer)
+    desc: Run the tests that need no sandbox image (app, every crate, runner, analyzer)
     deps: [infra:up]
     cmds:
       - cd app && cargo test
       - cd app && npm test
-      - cd crates/domain && cargo test
-      - cd crates/nats && cargo test
-      - cd runner && cargo test
+      - for: { var: WEB_CRATES }
+        cmd: cd {{.ITEM}} && cargo test
+      - for: { var: RUNNER_CRATES }
+        cmd: cd {{.ITEM}} && cargo test
       - cd crates/analyzer && cargo test --release
 
   # Keep in step with .github/workflows/ci.yml.
@@ -68,37 +76,33 @@ tasks:
       - task: ci:image
       - task: e2e
 
+  # The web app and its Postgres adapter.
   ci:app:
     deps: [infra:up]
-    dir: app
     env:
       CI: 'true'
     cmds:
-      - cargo fmt --check
-      - cargo clippy --all-targets -- -D warnings
-      - cargo test
-      - npm ci --no-audit --no-fund
-      - npm run types:check
-      - npm run check
-      - npm test
-      - npm run build
+      - for: { var: WEB_CRATES }
+        cmd: cd {{.ITEM}} && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - cd app && cargo fmt --check
+      - cd app && cargo clippy --all-targets -- -D warnings
+      - cd app && cargo test
+      - cd app && npm ci --no-audit --no-fund
+      - cd app && npm run types:check
+      - cd app && npm run check
+      - cd app && npm test
+      - cd app && npm run build
 
-  # The shared crates + the runner, including the sandbox and NATS integration tests.
+  # The shared crates, the runner's adapters and the runner, including the sandbox and NATS integration tests.
   ci:runner:
     deps: [sandbox:build, infra:up]
     env:
       CI: 'true'
     cmds:
-      - cd crates/domain && cargo fmt --check
-      - cd crates/domain && cargo clippy --all-targets -- -D warnings
-      - cd crates/domain && cargo test
-      - cd crates/nats && cargo fmt --check
-      - cd crates/nats && cargo clippy --all-targets -- -D warnings
-      - cd crates/nats && cargo test
-      - cd runner && cargo fmt --check
-      - cd runner && cargo clippy --all-targets -- -D warnings
-      - cd runner && cargo test
-      - cd runner && cargo test --test sandbox --test worker -- --ignored
+      - for: { var: RUNNER_CRATES }
+        cmd: cd {{.ITEM}} && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - cd crates/infrastructure/docker && cargo test --test runs -- --ignored
+      - cd runner && cargo test --test worker -- --ignored
 
   # rust-analyzer for the browser, natively and for wasm, with the tests over the built packs.
   ci:analyzer:
@@ -147,9 +151,10 @@ tasks:
     cmds:
       - cd app && cargo fmt
       - cd app && npm run check:fix
-      - cd crates/domain && cargo fmt
-      - cd crates/nats && cargo fmt
-      - cd runner && cargo fmt
+      - for: { var: WEB_CRATES }
+        cmd: cd {{.ITEM}} && cargo fmt
+      - for: { var: RUNNER_CRATES }
+        cmd: cd {{.ITEM}} && cargo fmt
       - cd crates/analyzer && cargo fmt
 
   infra:up:

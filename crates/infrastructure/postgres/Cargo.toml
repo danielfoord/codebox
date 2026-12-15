@@ -1,0 +1,26 @@
+[package]
+name = "codebox-postgres"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Codebox's Postgres adapters, through Laravel for Rust: stored snapshots and sharing limits, the tables' models and migrations"
+
+[dependencies]
+codebox-application = { path = "../../application" }
+codebox-domain = { path = "../../domain" }
+hex = "0.4"
+# The same features as the app's, so both build one copy.
+laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

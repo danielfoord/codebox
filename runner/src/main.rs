@@ -1,6 +1,9 @@
-use codebox_runner::sandbox::{GVISOR_RUNTIME, Sandbox};
+//! The runner's composition root: reads its settings, picks the adapters (Docker sandboxes, NATS) and starts the
+//! worker.
+
+use codebox_docker::DockerSandbox;
+use codebox_docker::setup::{ALLOW_INSECURE_RUNTIME, GVISOR_RUNTIME, ensure_isolated_runtime};
 use codebox_runner::worker::Worker;
-use codebox_runner::{ALLOW_INSECURE_RUNTIME, ensure_isolated_runtime};
 use futures::FutureExt;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
@@ -16,7 +19,7 @@ async fn main() {
         )
         .init();
 
-    let sandbox = Sandbox {
+    let sandbox = DockerSandbox {
         image: env("SANDBOX_IMAGE", "codebox-sandbox:dev"),
         runtime: env("RUNNER_RUNTIME", GVISOR_RUNTIME),
         owner: env("RUNNER_NAME", "runner"),
@@ -60,7 +63,7 @@ async fn main() {
     tracing::info!("stopped");
 }
 
-async fn remove_containers(sandbox: &Sandbox, which: &str) {
+async fn remove_containers(sandbox: &DockerSandbox, which: &str) {
     match sandbox.remove_all().await {
         Ok(0) => {}
         Ok(removed) => tracing::info!(removed, "removed containers {which}"),

@@ -1,11 +1,11 @@
-//! The run endpoints against a real NATS (NATS_URL, default nats://127.0.0.1:4222; `task infra:up`).
+//! `POST /runs`, `GET /runs/{run}/events` and `POST /runs/{run}/cancel` against a real NATS (NATS_URL, default nats://127.0.0.1:4222; `task infra:up`).
 //! Each test plays the runner itself: it takes the job off the queue and publishes the run's events.
 
 use std::time::Duration;
 
 use async_nats::jetstream;
-use codebox_domain::{Channel, Mode, OutputStream, RunEvent, RunFailure, RunId, RunRequest, Stage};
-use codebox_nats::{PublishFailed, cancel_subject, ensure_streams, events_subject};
+use codebox_domain::{Channel, Mode, OutputStream, RunEvent, RunId, RunRequest, Stage};
+use codebox_nats::setup::{cancel_subject, ensure_streams, events_subject};
 use futures::StreamExt;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -75,8 +75,12 @@ impl FakeRunner {
 
 fn finished_run() -> Vec<RunEvent> {
     vec![
-        RunEvent::Stage { stage: Stage::Building },
-        RunEvent::Stage { stage: Stage::Running },
+        RunEvent::Stage {
+            stage: Stage::Building,
+        },
+        RunEvent::Stage {
+            stage: Stage::Running,
+        },
         RunEvent::Output {
             stream: OutputStream::Stdout,
             data: "hi\n".into(),
@@ -160,7 +164,10 @@ async fn resumes_after_the_last_event_id(app: Application) {
     runner.publish(&run, &finished_run()).await;
 
     let full = app.get(format!("/runs/{run}/events")).await.text();
-    let ids: Vec<&str> = full.lines().filter_map(|line| line.strip_prefix("id: ")).collect();
+    let ids: Vec<&str> = full
+        .lines()
+        .filter_map(|line| line.strip_prefix("id: "))
+        .collect();
     assert_eq!(ids.len(), 5, "{full}");
 
     // A browser that saw `queued` and `building` reconnects.
@@ -207,33 +214,6 @@ async fn rejects_malformed_requests(app: Application) {
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-/// JetStream refuses a publish to a full `DiscardPolicy::New` stream with an error code; the queue
-/// reads that code, not the error's wording, to tell a full queue from a broken one.
-#[tokio::test]
-async fn a_full_stream_is_reported_as_queue_full() {
-    use async_nats::jetstream::stream::{Config, DiscardPolicy};
-
-    let js = jetstream::new(async_nats::connect(nats_url()).await.unwrap());
-    let name = format!("TEST_FULL_{}", RunId::generate().as_str().replace('-', ""));
-    let subject = format!("test.full.{name}");
-    let stream = js
-        .create_stream(Config {
-            name: name.clone(),
-            subjects: vec![subject.clone()],
-            max_messages: 1,
-            discard: DiscardPolicy::New,
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let publish = async || js.publish(subject.clone(), "job".into()).await.unwrap().await;
-
-    publish().await.unwrap();
-    let refused = publish().await.unwrap_err();
-    let _ = js.delete_stream(stream.cached_info().config.name.clone()).await;
-    assert!(matches!(PublishFailed::from(refused), PublishFailed::QueueFull));
-}
-
 #[laravel::test]
 async fn unknown_runs_are_not_found(app: Application) {
     app.get(format!("/runs/{}/events", RunId::generate()))
@@ -262,48 +242,4 @@ async fn cancel_asks_the_runner_to_stop(app: Application) {
         .await
         .expect("the cancel request reached NATS")
         .expect("subscription open");
-}
-
-/// A run whose runner never reports: its follower gets a `NoReport` failure once the deadline passes, rather than
-/// waiting forever. Paused time makes the deadline pass at once.
-#[tokio::test(start_paused = true)]
-async fn a_run_silent_past_the_deadline_is_reported_lost() {
-    let log = futures::stream::iter([Ok::<_, ()>((1, RunEvent::Queued))]).chain(futures::stream::pending());
-
-    let updates: Vec<_> = app::runs::follow(log, Duration::from_secs(210)).collect().await;
-
-    let lost = RunEvent::Failed {
-        reason: RunFailure::NoReport,
-    };
-    assert_eq!(
-        updates,
-        [
-            Ok(app::runs::Update {
-                sequence: Some(1),
-                event: RunEvent::Queued
-            }),
-            Ok(app::runs::Update {
-                sequence: None,
-                event: lost
-            }),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn following_ends_after_the_final_event() {
-    let exited = finished_run().pop().unwrap();
-    let log = futures::stream::iter([Ok::<_, ()>((1, RunEvent::Queued)), Ok((2, exited.clone()))])
-        .chain(futures::stream::pending());
-
-    let updates: Vec<_> = app::runs::follow(log, Duration::from_secs(210)).collect().await;
-
-    assert_eq!(
-        updates.last(),
-        Some(&Ok(app::runs::Update {
-            sequence: Some(2),
-            event: exited
-        }))
-    );
-    assert_eq!(updates.len(), 2);
 }

@@ -4,43 +4,43 @@ use std::time::Duration;
 
 use async_nats::jetstream::consumer::PullConsumer;
 use async_nats::jetstream::{self, AckKind};
-use codebox_domain::{Project, RunEvent, RunFailure, RunId, RunRequest};
-use codebox_nats::{JOB_ACK_WAIT, Runs, cancel_subject, runners_consumer};
+use codebox_application::runs;
+use codebox_application::runs::ports::{RunLog, Sandbox};
+use codebox_domain::{RunEvent, RunId, RunRequest};
+use codebox_nats::NatsRuns;
+use codebox_nats::setup::{JOB_ACK_WAIT, runners_consumer};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::sync::{Semaphore, mpsc};
 use tracing::Instrument;
 
-use crate::job::run_job;
-use crate::sandbox::Sandbox;
-
-/// Pulls jobs from the shared `runners` consumer, at most `concurrency` at a time, and runs each to completion.
-pub struct Worker {
-    context: JobContext,
+/// The runner's side of the run queue: pulls jobs from the shared `runners` consumer, at most `concurrency` at a time,
+/// and executes each to completion (`runs::execute`) in `S`'s sandboxes.
+pub struct Worker<S> {
+    context: Arc<JobContext<S>>,
     consumer: PullConsumer,
     slots: Arc<Semaphore>,
     concurrency: u32,
 }
 
-/// What a running job needs; cloned into each job's task.
-#[derive(Clone)]
-struct JobContext {
-    runs: Runs,
-    sandbox: Sandbox,
+/// What a running job needs; shared by every job's task.
+struct JobContext<S> {
+    runs: NatsRuns,
+    sandbox: S,
 }
 
-impl Worker {
+impl<S: Sandbox + 'static> Worker<S> {
     /// Connects to NATS, retrying until it is reachable, and creates the streams and consumer if needed.
     pub async fn connect(
         url: &str,
-        sandbox: Sandbox,
+        sandbox: S,
         concurrency: u32,
     ) -> Result<Self, async_nats::Error> {
         let options = async_nats::ConnectOptions::new().retry_on_initial_connect();
-        let runs = Runs::connect_with(url, options).await?;
+        let runs = NatsRuns::connect_with(url, options).await?;
         let consumer = runners_consumer(runs.jobs()).await?;
         Ok(Self {
-            context: JobContext { runs, sandbox },
+            context: Arc::new(JobContext { runs, sandbox }),
             consumer,
             slots: Arc::new(Semaphore::new(concurrency as usize)),
             concurrency,
@@ -75,7 +75,7 @@ impl Worker {
             };
             match next {
                 Ok(Some(message)) => {
-                    let context = self.context.clone();
+                    let context = Arc::clone(&self.context);
                     tokio::spawn(async move {
                         context.handle(message).await;
                         drop(slot);
@@ -105,8 +105,8 @@ impl Worker {
     }
 }
 
-impl JobContext {
-    async fn handle(self, message: jetstream::Message) {
+impl<S: Sandbox> JobContext<S> {
+    async fn handle(&self, message: jetstream::Message) {
         let (message, acker) = message.split();
         let job: RunRequest = match serde_json::from_slice(&message.payload) {
             Ok(job) => job,
@@ -123,22 +123,15 @@ impl JobContext {
             let (events, publishing) = self.publisher(&job.run_id);
             let cancel = self.cancel_signal(&job.run_id).await;
 
-            let last = match Project::validate(job.files) {
-                Err(invalid) => {
-                    tracing::warn!(%invalid, "rejecting a job whose project is invalid");
-                    RunEvent::Failed { reason: RunFailure::InvalidJob }
-                }
-                Ok(project) => {
-                    let mut running = std::pin::pin!(run_job(&self.sandbox, &project, job.mode, job.channel, events.clone(), cancel));
-                    // Tell NATS the job is still being worked on, so a long build isn't redelivered to another runner.
-                    let mut progress = tokio::time::interval(JOB_ACK_WAIT / 3);
-                    progress.tick().await;
-                    loop {
-                        tokio::select! {
-                            last = &mut running => break last,
-                            _ = progress.tick() => { let _ = acker.ack_with(AckKind::Progress).await; }
-                        }
-                    }
+            let mut running =
+                std::pin::pin!(runs::execute(&self.sandbox, job, events.clone(), cancel));
+            // Tell NATS the job is still being worked on, so a long build isn't redelivered to another runner.
+            let mut progress = tokio::time::interval(JOB_ACK_WAIT / 3);
+            progress.tick().await;
+            let last = loop {
+                tokio::select! {
+                    last = &mut running => break last,
+                    _ = progress.tick() => { let _ = acker.ack_with(AckKind::Progress).await; }
                 }
             };
             tracing::info!(event = %serde_json::to_string(&last).unwrap_or_default(), "finished");
@@ -172,7 +165,7 @@ impl JobContext {
     /// Resolves when someone asks to cancel this run. Subscribed before the job starts, so an early
     /// cancel isn't missed.
     async fn cancel_signal(&self, run: &RunId) -> BoxFuture<'static, ()> {
-        match self.runs.client().subscribe(cancel_subject(run)).await {
+        match self.runs.cancel_requests(run).await {
             Ok(mut requests) => Box::pin(async move {
                 if requests.next().await.is_none() {
                     std::future::pending::<()>().await;

@@ -1,0 +1,18 @@
+[package]
+name = "codebox-nats"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Codebox's NATS adapters: the run queue, event log and cancel requests over JetStream"
+
+[dependencies]
+async-nats = "0.53.0"
+codebox-application = { path = "../../application" }
+codebox-domain = { path = "../../domain" }
+futures = "0.3.34"
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["macros", "rt", "time"] }

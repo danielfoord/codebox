@@ -4,10 +4,13 @@ A multi-file Rust sandbox for the web. Laravel for Rust + Inertia/Svelte, self-h
 
 ## Layout
 
-- `app/` — the web app (Laravel for Rust, Inertia + Svelte 5, Tailwind). See `app/AGENTS.md`.
-- `runner/` — job worker: pulls runs from NATS JetStream, executes them in gVisor sandbox containers, streams events back.
-- `crates/domain/` — the rules the app and the runner share: projects, runs, snapshots and sharing. No IO.
-- `crates/nats/` — runs over NATS JetStream: the layout, and the client both sides use.
+Clean architecture, a crate per layer (`docs/architecture.md`, *Layers*):
+
+- `app/` — the web app (Laravel for Rust, Inertia + Svelte 5, Tailwind): presentation and composition root. See `app/AGENTS.md`.
+- `runner/` — the runner: pulls runs from NATS JetStream and executes them in gVisor sandbox containers.
+- `crates/domain/` — the domain: projects, snapshots and runs, and their rules. No IO.
+- `crates/application/` — the use cases, and the ports (traits) they need.
+- `crates/infrastructure/` — the adapters, one crate per technology: `postgres`, `nats`, `docker`.
 - `sandbox/` — job image: toolchain + pre-compiled allowlisted crates.
 - `deploy/` — production docker compose stack, Caddy, deploy script.
 - `docs/architecture.md` — design and decisions.
