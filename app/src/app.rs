@@ -1,18 +1,17 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
+use codebox_infrastructure::nats::runs::Runs;
+use codebox_infrastructure::persistence::{self, models::User};
+
 use crate::config::services::Nats;
 use crate::http::middleware::HandleInertiaRequests;
-use crate::models::User;
 use crate::routes;
-use crate::services::runs::Runs;
-
-laravel::db::migrations!(fn migrations = "database/migrations");
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_migrations(migrations())
-        .with_schema(laravel::db::schema!("database/schema"))
+        .with_migrations(persistence::migrations())
+        .with_schema(persistence::schema())
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })

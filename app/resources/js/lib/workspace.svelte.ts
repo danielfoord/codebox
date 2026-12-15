@@ -10,7 +10,7 @@ interface Draft {
 }
 
 export const MAX_FILES = 50;
-/** Mirrors codebox-protocol's project limit, which the server enforces. */
+/** Mirrors codebox-domain's project limit, which the server enforces. */
 export const MAX_TOTAL_BYTES = 256 * 1024;
 export const REQUIRED_FILES = ['src/main.rs', 'Cargo.toml'];
 const MODULE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

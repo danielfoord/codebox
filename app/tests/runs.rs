@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use app::services::runs::SubmitError;
 use async_nats::jetstream;
-use codebox_protocol::nats::{cancel_subject, ensure_streams, events_subject};
-use codebox_protocol::{Channel, Mode, OutputStream, RunEvent, RunId, RunJob, Stage};
+use codebox_application::ports::EnqueueError;
+use codebox_domain::{Channel, Mode, OutputStream, RunEvent, RunId, RunRequest, Stage};
+use codebox_infrastructure::nats::runs::enqueue_error;
+use codebox_infrastructure::nats::{cancel_subject, ensure_streams, events_subject};
 use futures::StreamExt;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -39,7 +40,7 @@ impl FakeRunner {
 
     /// Takes the job for `run` off the queue. It reads the stream directly rather than through the
     /// shared `runners` consumer: parallel tests nak-ing each other's jobs would use up their deliveries.
-    async fn take_job(&self, run: &RunId) -> RunJob {
+    async fn take_job(&self, run: &RunId) -> RunRequest {
         let (mut jobs, _) = ensure_streams(&self.js).await.unwrap();
         for _ in 0..50 {
             let state = &jobs.info().await.unwrap().state;
@@ -48,7 +49,7 @@ impl FakeRunner {
                 let Ok(message) = jobs.get_raw_message(sequence).await else {
                     continue;
                 };
-                let Ok(job) = serde_json::from_slice::<RunJob>(&message.payload) else {
+                let Ok(job) = serde_json::from_slice::<RunRequest>(&message.payload) else {
                     continue;
                 };
                 if &job.run_id == run {
@@ -232,7 +233,7 @@ async fn a_full_stream_is_reported_as_queue_full() {
     publish().await.unwrap();
     let refused = publish().await.unwrap_err();
     let _ = js.delete_stream(stream.cached_info().config.name.clone()).await;
-    assert!(matches!(SubmitError::from(refused), SubmitError::QueueFull));
+    assert!(matches!(enqueue_error(refused), EnqueueError::Full));
 }
 
 #[laravel::test]

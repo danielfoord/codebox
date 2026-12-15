@@ -1,0 +1,17 @@
+[package]
+name = "codebox-domain"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Codebox's domain: projects, runs and snapshots, without IO"
+
+[dependencies]
+hex = "0.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+thiserror = "2.0.21"
+toml = "1.2.3"
+uuid = { version = "1.29.3", features = ["v4"] }
+

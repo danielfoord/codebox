@@ -75,7 +75,7 @@ sequenceDiagram
     participant C as job container (gVisor)
 
     B->>W: POST /runs {mode, channel, files}
-    W->>W: validate (codebox-protocol)
+    W->>W: validate (codebox-domain)
     W->>N: publish runs.jobs {run_id, mode, channel, files}
     N-->>W: ack (queued)
     W-->>B: 202 {run_id}
@@ -107,7 +107,7 @@ sequenceDiagram
     end
 ```
 
-1. **Submit.** Web validates the project with the shared `codebox-protocol` crate, generates an unguessable run id (UUID v4), publishes the job with `Nats-Msg-Id` set to the run id, so a retried publish isn't queued twice, and publishes a `queued` event so the stream has something to show at once. It answers `202 {run_id}`. If the queue is full, the publish is rejected and web returns 429.
+1. **Submit.** Web validates the project with the shared `codebox-domain` crate, generates an unguessable run id (UUID v4), publishes the job with `Nats-Msg-Id` set to the run id, so a retried publish isn't queued twice, and publishes a `queued` event so the stream has something to show at once. It answers `202 {run_id}`. If the queue is full, the publish is rejected and web returns 429.
 2. **Stream.** The browser opens an `EventSource` on `/runs/{id}/events`. Web serves it with Laravel's `EventStream`, fed by an ordered JetStream consumer filtered to `runs.{id}.events`. Events are stored in the stream, so a browser that connects late, or reconnects with `Last-Event-ID` (the stream sequence), replays everything it missed. The response ends after the final event.
 3. **Execute.** A runner pulls a job only when it has a free slot, so extra work waits in the queue instead of being refused, and adding runners adds capacity. It starts one idle container per job and drives it with `docker exec`, one stage at a time (extract → build → run, test-build → test, clippy, or format → export), so each stage has its own timeout, exit code and stage event.
 4. **Finish.** The runner publishes the final event, acks the job, and removes the container.
@@ -151,7 +151,7 @@ Services create streams and consumers at startup with idempotent `get_or_create`
 
 ### Messages
 
-Defined once in `crates/protocol` and used by both web and runner. All are JSON. A run id must be a canonical lowercase UUID, which keeps it unguessable and safe to embed in a subject.
+Defined once in `crates/domain` and used by both web and runner: the run request, the events and the failures. All are JSON. A run id must be a canonical lowercase UUID, which keeps it unguessable and safe to embed in a subject.
 
 ```jsonc
 // runs.jobs
@@ -171,7 +171,7 @@ Defined once in `crates/protocol` and used by both web and runner. All are JSON.
 //       | queue_unavailable | no_report | invalid_job
 ```
 
-Failures are catalogued, never free text: `RunFailure` in `crates/protocol` is the list of reasons, and the browser words each one for people (`failureMessages` in `resources/js/lib/run.svelte.ts`, a `Record` keyed by reason, so a new reason can't ship unworded). The browser streams a run's events as server-sent events named `run` (`RUN_EVENT` on both sides). `POST /runs` refusals carry `StoreError`'s message with a 422, 429 or 503.
+Failures are catalogued, never free text: `RunFailure` in `crates/domain` is the list of reasons, and the browser words each one for people (`failureMessages` in `resources/js/lib/run.svelte.ts`, a `Record` keyed by reason, so a new reason can't ship unworded). The browser streams a run's events as server-sent events named `run` (`RUN_EVENT` on both sides). `POST /runs` refusals carry `StoreError`'s message with a 422, 429 or 503.
 
 Format mode runs `cargo fmt` in the sandbox, then reads `src/` back as a tar stream (capped at 1 MiB) and sends only the files rustfmt changed. The editor applies them only to files that haven't been edited since the request, as a single undoable edit.
 
@@ -241,7 +241,7 @@ Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). 
 ## Sandbox
 
 - **Image** (`sandbox/`): Rust plus the allowlisted crates in `sandbox/Cargo.toml`, pre-compiled for `dev` and `test`, running as the unprivileged `sandbox` user.
-  - **The image owns the manifest.** A user's `Cargo.toml` is only checked against the allowlist, which `codebox-protocol` embeds from `sandbox/Cargo.toml`, so the two can't drift apart. Builds use the image's manifest and lockfile, so they always hit the warm `target/`.
+  - **The image owns the manifest.** A user's `Cargo.toml` is only checked against the allowlist, which `codebox-domain` embeds from `sandbox/Cargo.toml`, so the two can't drift apart. Builds use the image's manifest and lockfile, so they always hit the warm `target/`.
   - **Files are extracted with fresh mtimes** (`tar -m`). Cargo decides what to rebuild by mtime, so archived timestamps older than the pre-built `target/` would make it run the image's placeholder binary.
 - **Container limits**: `--runtime runsc --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --memory-swap 1g --cpus 1 --ulimit fsize=100MiB --ulimit nofile=1024 --ulimit nproc=256`. Nothing is bind-mounted: source goes in as a tar stream on stdin, so the runner can itself run in a container against the host daemon.
 - **Process limit**: gVisor applies cgroup limits (memory, CPU, pids) to its own host process, not to the tasks inside the sandbox, so `--pids-limit` doesn't stop a fork bomb there. gVisor's kernel does enforce `RLIMIT_NPROC`, and per sandbox, so under `runsc` the runner sets `--ulimit nproc=256`. Under `runc` (local dev) it sets `--pids-limit 256` instead, because `RLIMIT_NPROC` counts a user's processes across the whole host.
@@ -252,22 +252,41 @@ Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). 
 
 ## Layers
 
+Clean architecture: dependencies point inwards, and each layer is a crate, so the compiler enforces the direction.
+
 ```mermaid
 flowchart LR
-    handlers["HTTP handlers<br/>src/http/handlers"] --> use_cases["Use cases<br/>src/use_cases"]
-    use_cases --> services["Services<br/>src/services"]
-    use_cases --> uow["Unit of work<br/>src/persistence"]
-    uow --> repositories["Repositories<br/>src/persistence/*.rs"]
-    repositories --> db[(Postgres)]
+    app["app<br/>presentation + composition root"] --> application
+    app --> infrastructure
+    runner["runner<br/>composition root"] --> infrastructure
+    infrastructure["codebox-infrastructure<br/>crates/infrastructure"] --> application
+    infrastructure --> domain
+    application["codebox-application<br/>crates/application"] --> domain["codebox-domain<br/>crates/domain"]
+    infrastructure --> db[(Postgres)]
+    infrastructure --> nats[(NATS)]
+    infrastructure --> docker[(Docker + gVisor)]
 ```
 
-- **HTTP handlers** turn a request into a use case's command or query, and its outcome into a page, redirect or error. They hold no rules and never touch the database.
-- **Use cases** (`src/use_cases/`, one module per use case, each with a `handle`) are what the application does: starting, sharing and opening a project; starting, following and cancelling a run. They apply the rules (a run silent past the deadline is reported lost, for example), call services, and do all database work inside one unit of work. Serving rust-analyzer's files is static asset serving, not a use case, and stays in its handler.
-- **Services** (`src/services/`) do work that isn't the database's: rate limits, NATS for runs.
-- **The unit of work** (`persistence::unit_of_work`) owns one transaction. It commits when the use case returns `Ok`, and rolls back when it returns `Err`, refusals included. Framework writes made during it (rate-limit counters in the database cache store) join the same transaction.
-- **Repositories** are reached only through the unit of work, and their public methods are the whole contract between the application and the database. Clippy refuses model queries, the query builder, raw SQL and transactions anywhere but `src/persistence/` (`app/clippy.toml`); `src/models/` is exempt only because `#[model]` generates its finders there, and seeders and tests may read and write directly.
+- **Domain** (`crates/domain`, codebox-domain) is the rules and values, with no IO and no framework:
+  - projects: what a valid one is (`Project::validate`, the limits, the crate allowlist embedded from `sandbox/Cargo.toml`), channels and modes;
+  - runs: `RunId`, `RunRequest`, `RunEvent`, `RunFailure`, and each stage's time and output limits;
+  - snapshots: the content hash and id format;
+  - sharing: the per-address allowance and the daily cap.
+- **Application** (`crates/application`, codebox-application) is what Codebox does, one module per use case under `use_cases/`, each with a `handle`: starting, sharing and opening a project; starting, following, cancelling and executing a run. Execute-run is the runner's: it validates the request (the runner doesn't trust the queue), drives the project through the sandbox's steps within the limits, and publishes the run's events in order. The use cases depend on the domain and on **ports** (`ports.rs`), traits for what they need from outside: `UnitsOfWork` → `UnitOfWork` → `ProjectRepository`; `RunQueue`, `RunEvents`, `RunCancellation`; `RateLimits`, `Addresses`; `Sandbox` → `Container` → `StepProcess`. Ports speak domain types and return `PortError`, never a framework's error. The crate has no Laravel, NATS or Docker dependency, so a use case can't reach them.
+- **Infrastructure** (`crates/infrastructure`, codebox-infrastructure) implements the ports, and holds no rules:
+  - `nats`: the NATS layout (subjects, streams and their limits, setup), `Runs` (the run queue, event log and cancel requests) and, for runners, the job consumer (`Worker`), which hands each request to execute-run and keeps its delivery alive;
+  - `sandbox` (feature `runner`): Docker containers under gVisor;
+  - `persistence` (feature `web`): the database, below;
+  - `rate_limits`, `addresses` (feature `web`): counters in the cache store, and keyed hashes of addresses.
 
-Models (`src/models/`) are the rows' shapes and their own logic (a snapshot's content hash, for example), not a way to reach the database.
+  The features keep each binary's dependencies to its own: the runner doesn't build Laravel, and the app doesn't build the Docker adapter.
+- **The app** (`app/`) is presentation and the composition root: routes, HTTP handlers and Inertia pages. A handler turns a request into a use case's command or query, hands it the infrastructure's adapters, and turns the outcome into a page, redirect or error. Serving rust-analyzer's files is static asset serving, not a use case, and stays in its handler.
+- **The runner** (`runner/`) is a composition root only: it reads its configuration, checks the runtime isolates user code, and runs the `Worker` on the Docker sandbox.
+- **Persistence** (`crates/infrastructure/src/persistence/`):
+  - **The unit of work** owns one transaction. A use case that writes runs its work through `ports::transact`, which commits when the work returns `Ok` and rolls back when it returns `Err`, refusals included, so a share refused half-way leaves nothing behind. A unit dropped unfinished is rolled back too.
+  - **Repositories** are reached only through the unit of work, and run every query inside its transaction. They take and return domain types, and the port traits they implement are the whole contract between the application and the database.
+  - **The Laravel models** (`persistence/models/`) are only the tables' rows, mapped to and from the domain inside the repositories. **The migrations** live beside them (`crates/infrastructure/database/migrations/`); the app registers them (`persistence::migrations()`).
+  - **Enforcement:** Clippy refuses model queries, the query builder, raw SQL and transactions anywhere in the app (`app/clippy.toml`). Only seeders and tests that check what reached a table are exempt.
 
 ## Data model
 
@@ -291,7 +310,7 @@ A snapshot is read and written whole, so its files live in one `jsonb` column ra
 
 ### Persistence
 
-Snapshots are immutable and kept forever, so a link never changes or expires. Sharing the same channel and files again returns the existing snapshot's link; a share of an opened snapshot that changed records it as `parent_id`. `POST /p` validates the project as a run would (`codebox_protocol::Project::validate`) and refuses, as a `share` error on the editor, when:
+Snapshots are immutable and kept forever, so a link never changes or expires. Sharing the same channel and files again returns the existing snapshot's link; a share of an opened snapshot that changed records it as `parent_id`. `POST /p` validates the project as a run would (`codebox_domain::Project::validate`) and refuses, as a `share` error on the editor, when:
 
 | Limit | Value | Why |
 |---|---|---|
@@ -321,8 +340,10 @@ The run event stream and rust-analyzer's files are routed outside the `web` grou
 
 ```
 app/              Laravel for Rust app (Inertia + Svelte pages); see app/AGENTS.md
-runner/           Job worker: JetStream consumer + sandbox orchestration
-crates/protocol/  Shared job and event types, project validation, crate allowlist
+runner/           Job worker: configuration and wiring of the infrastructure's consumer and sandbox
+crates/domain/          Domain: projects, runs, snapshots, sharing; rules only, no IO
+crates/application/     Use cases and the ports they need
+crates/infrastructure/  Adapters: NATS, Postgres (models, migrations, unit of work), Docker sandboxes
 crates/analyzer/  rust-analyzer for the browser: wasm language server, and `extract`, which packs sources
 sandbox/          Job image: toolchain + pre-compiled allowlisted crates
 deploy/           Production docker compose, Caddyfile, deploy.sh

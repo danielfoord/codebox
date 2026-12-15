@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# Build context is the repo root (`docker build -f app/Dockerfile .`): the app depends on crates/protocol,
-# which embeds sandbox/Cargo.toml as its crate allowlist, and serves the browser's rust-analyzer, built from
-# crates/analyzer over the sandbox's project. app/Dockerfile.dockerignore trims the context.
+# Build context is the repo root (`docker build -f app/Dockerfile .`): the app depends on crates/domain
+# (which embeds sandbox/Cargo.toml as its crate allowlist), crates/application and crates/infrastructure (which
+# embeds the migrations), and serves the browser's
+# rust-analyzer, built from crates/analyzer over the sandbox's project. app/Dockerfile.dockerignore trims the context.
 
 # rust-analyzer for the browser: the wasm module, and `extract`, which packs sources for it.
 FROM rust:1.100.1-trixie AS analyzer-build

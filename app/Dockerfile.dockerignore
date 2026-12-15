@@ -2,7 +2,9 @@
 *
 !app
 !crates/analyzer
-!crates/protocol
+!crates/domain
+!crates/application
+!crates/infrastructure
 !sandbox/Cargo.toml
 !sandbox/Cargo.lock
 !sandbox/src
@@ -19,6 +21,8 @@ app/storage/logs/*
 app/storage/framework/sessions/*
 app/bootstrap/ssr
 app/.agents
-crates/protocol/target
+crates/domain/target
+crates/application/target
+crates/infrastructure/target
 crates/analyzer/target
 crates/analyzer/.devbox

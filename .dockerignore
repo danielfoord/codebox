@@ -6,6 +6,8 @@ app/target
 app/public/build
 runner/target
 sandbox/target
-crates/protocol/target
+crates/domain/target
+crates/application/target
+crates/infrastructure/target
 crates/analyzer/target
 app/public/analyzer

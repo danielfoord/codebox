@@ -1,0 +1,43 @@
+[package]
+name = "codebox-infrastructure"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Codebox's adapters: NATS, the database, Docker sandboxes"
+
+[features]
+# The web app's adapters: the database (Laravel models, migrations, the unit of work), rate limits, addresses.
+web = ["dep:laravel-rust", "dep:hex", "dep:sha2"]
+# A runner's adapters: Docker sandboxes and the job consumer.
+runner = ["dep:tar", "dep:uuid", "tokio/process"]
+
+[dependencies]
+async-nats = "0.53.0"
+codebox-application = { path = "../application" }
+codebox-domain = { path = "../domain" }
+futures = "0.3.34"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "rt", "sync", "time"] }
+tracing = "0.1.44"
+
+hex = { version = "0.4", optional = true }
+laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs"], optional = true }
+sha2 = { version = "0.10", optional = true }
+
+tar = { version = "0.4.46", optional = true }
+uuid = { version = "1.29.3", features = ["v4"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["full"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[[test]]
+name = "sandbox"
+required-features = ["runner"]
+
+[[test]]
+name = "worker"
+required-features = ["runner"]

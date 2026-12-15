@@ -1,13 +1,14 @@
-use codebox_protocol::{Channel, File};
+use codebox_application::use_cases::open_project::{self, OpenProject};
+use codebox_application::use_cases::share_project::{self, ShareError, ShareProject, Sharing};
+use codebox_application::use_cases::start_project::{self, StartProject};
+use codebox_domain::{Channel, File, Snapshot};
+use codebox_infrastructure::addresses::Addresses;
+use codebox_infrastructure::persistence::Database;
+use codebox_infrastructure::rate_limits::RateLimits;
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
-
-use crate::models::Snapshot;
-use crate::use_cases::open_project::{self, OpenProject};
-use crate::use_cases::share_project::{self, ShareError, ShareProject};
-use crate::use_cases::start_project::{self, StartProject};
 
 #[derive(Serialize)]
 struct EditorProps {
@@ -37,13 +38,13 @@ pub async fn create() -> Page {
 
 /// `GET /p/{project}`: a shared snapshot in the editor.
 pub async fn show(Params(id): Params<String>) -> laravel::Result<Page> {
-    let Some(project) = open_project::handle(OpenProject { id }).await? else {
+    let Some(shared) = open_project::handle(&Database, OpenProject { id }).await? else {
         return Err(laravel::abort(StatusCode::NOT_FOUND));
     };
     Ok(editor(ProjectProps {
-        id: Some(project.id),
-        channel: Some(project.content.channel),
-        files: project.content.files,
+        id: Some(shared.id.to_string()),
+        channel: Some(shared.snapshot.channel),
+        files: shared.snapshot.files,
     }))
 }
 
@@ -60,7 +61,7 @@ pub struct NewSnapshot {
 /// `POST /p`: saves the project as a snapshot (or finds the identical one) and opens it at its link. A refusal,
 /// whatever the reason, comes back as the `share` error on the editor, and the edits stay where they are.
 pub async fn store(request: Request) -> laravel::Result<Redirect> {
-    // Decoded with serde rather than Laravel's input parsing: the shapes come from codebox-protocol.
+    // Decoded with serde rather than Laravel's input parsing: the shapes are the domain's.
     let body = request.content().map(|bytes| bytes.as_ref()).unwrap_or_default();
     let Ok(input) = serde_json::from_slice::<NewSnapshot>(body) else {
         invalid!(share => "That isn’t a project Codebox can share.");
@@ -73,9 +74,14 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
         parent: input.parent,
         sharer: request.ip(),
     };
-    match share_project::handle(command).await {
-        Ok(project) => Ok(Redirect::to(format!("/p/{}", project.id))),
-        Err(ShareError::Failed(error)) => Err(error),
+    let sharing = Sharing {
+        units: &Database,
+        limits: &RateLimits,
+        addresses: &Addresses,
+    };
+    match share_project::handle(sharing, command).await {
+        Ok(shared) => Ok(Redirect::to(format!("/p/{}", shared.id))),
+        Err(ShareError::Failed(error)) => Err(error.into()),
         Err(refused) => {
             let message = refused.to_string();
             invalid!(share => message);
