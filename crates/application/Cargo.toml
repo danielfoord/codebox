@@ -1,0 +1,17 @@
+[package]
+name = "codebox-application"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Codebox's use cases and the ports they need"
+
+[dependencies]
+codebox-domain = { path = "../domain" }
+futures = "0.3.34"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "rt", "sync", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["io-util", "macros", "rt", "sync", "time", "test-util"] }

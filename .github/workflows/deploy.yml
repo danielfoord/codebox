@@ -42,7 +42,7 @@ jobs:
 
             - uses: docker/build-push-action@v7
               with:
-                  # Repo root: the app depends on crates/domain and crates/nats (see app/Dockerfile).
+                  # Repo root: the app depends on crates/domain, crates/application and crates/infrastructure/{postgres,nats} (see app/Dockerfile).
                   context: .
                   file: app/Dockerfile
                   platforms: linux/arm64

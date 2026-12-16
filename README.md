@@ -5,9 +5,10 @@ A multi-file Rust sandbox for the web. Laravel for Rust + Inertia/Svelte, self-h
 ## Layout
 
 - `app/` — the web app (Laravel for Rust, Inertia + Svelte 5, Tailwind). See `app/AGENTS.md`.
-- `runner/` — job worker: pulls runs from NATS JetStream, executes them in gVisor sandbox containers, streams events back.
-- `crates/domain/` — the rules the app and the runner share: projects, runs, snapshots and sharing. No IO.
-- `crates/nats/` — runs over NATS JetStream: the layout, and the client both sides use.
+- `runner/` — job worker: pulls runs from NATS JetStream, executes them in gVisor sandbox containers, streams events back. Wiring only.
+- `crates/domain/` — the domain: projects, runs, snapshots and sharing rules, with no IO.
+- `crates/application/` — the use cases, and the ports (traits) they need from outside.
+- `crates/infrastructure/` — the adapters that implement the ports, one crate per technology: `postgres` (unit of work, repositories, records, migrations), `nats` (run queue, events, worker), `docker` (sandbox).
 - `sandbox/` — job image: toolchain + pre-compiled allowlisted crates.
 - `deploy/` — production docker compose stack, Caddy, deploy script.
 - `docs/architecture.md` — design and decisions.
@@ -30,7 +31,7 @@ Other tasks (`task --list` shows all):
 | Task | What it does |
 |---|---|
 | `task ci` | Exactly what CI runs, with `CI=true`. Run before pushing. |
-| `task test` | Unit tests (app, domain, nats, runner, analyzer) |
+| `task test` | Unit tests (app, domain, application, infrastructure, runner, analyzer) |
 | `task e2e` | End-to-end tests in Google Chrome against the whole stack (`app/e2e/`); reuses a running `task dev` |
 | `task fix` | Auto-format Rust and frontend code |
 | `task migrate` | Run pending migrations |

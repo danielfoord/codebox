@@ -1,6 +1,11 @@
-use codebox_runner::sandbox::{GVISOR_RUNTIME, Sandbox};
-use codebox_runner::worker::Worker;
-use codebox_runner::{ALLOW_INSECURE_RUNTIME, ensure_isolated_runtime};
+//! Runs Codebox jobs: pulls them from NATS JetStream, executes them in gVisor sandbox containers, and
+//! streams their events back (docs/architecture.md, *Run pipeline*). Configuration and wiring only: the
+//! work is the execute-run use case's, on the infrastructure's NATS and Docker adapters.
+
+use codebox_docker::{
+    ALLOW_INSECURE_RUNTIME, DockerSandbox, GVISOR_RUNTIME, ensure_isolated_runtime,
+};
+use codebox_nats::worker::Worker;
 use futures::FutureExt;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
@@ -16,7 +21,7 @@ async fn main() {
         )
         .init();
 
-    let sandbox = Sandbox {
+    let sandbox = DockerSandbox {
         image: env("SANDBOX_IMAGE", "codebox-sandbox:dev"),
         runtime: env("RUNNER_RUNTIME", GVISOR_RUNTIME),
         owner: env("RUNNER_NAME", "runner"),
@@ -60,7 +65,7 @@ async fn main() {
     tracing::info!("stopped");
 }
 
-async fn remove_containers(sandbox: &Sandbox, which: &str) {
+async fn remove_containers(sandbox: &DockerSandbox, which: &str) {
     match sandbox.remove_all().await {
         Ok(0) => {}
         Ok(removed) => tracing::info!(removed, "removed containers {which}"),

@@ -46,13 +46,16 @@ tasks:
       - laravel migrate
 
   test:
-    desc: Run unit tests (app, domain, nats, runner, analyzer)
+    desc: Run unit tests (app, domain, application, infrastructure, runner, analyzer)
     deps: [infra:up]
     cmds:
       - cd app && cargo test
       - cd app && npm test
       - cd crates/domain && cargo test
-      - cd crates/nats && cargo test
+      - cd crates/application && cargo test
+      - cd crates/infrastructure/postgres && cargo test
+      - cd crates/infrastructure/nats && cargo test
+      - cd crates/infrastructure/docker && cargo test
       - cd runner && cargo test
       - cd crates/analyzer && cargo test --release
 
@@ -77,13 +80,15 @@ tasks:
       - cargo fmt --check
       - cargo clippy --all-targets -- -D warnings
       - cargo test
+      - cd ../crates/infrastructure/postgres && cargo fmt --check
+      - cd ../crates/infrastructure/postgres && cargo clippy --all-targets -- -D warnings
       - npm ci --no-audit --no-fund
       - npm run types:check
       - npm run check
       - npm test
       - npm run build
 
-  # The shared crates + the runner, including the sandbox and NATS integration tests.
+  # The domain, application, NATS and Docker crates + the runner, including the sandbox and NATS integration tests.
   ci:runner:
     deps: [sandbox:build, infra:up]
     env:
@@ -92,13 +97,20 @@ tasks:
       - cd crates/domain && cargo fmt --check
       - cd crates/domain && cargo clippy --all-targets -- -D warnings
       - cd crates/domain && cargo test
-      - cd crates/nats && cargo fmt --check
-      - cd crates/nats && cargo clippy --all-targets -- -D warnings
-      - cd crates/nats && cargo test
+      - cd crates/application && cargo fmt --check
+      - cd crates/application && cargo clippy --all-targets -- -D warnings
+      - cd crates/application && cargo test
+      - cd crates/infrastructure/nats && cargo fmt --check
+      - cd crates/infrastructure/nats && cargo clippy --all-targets -- -D warnings
+      - cd crates/infrastructure/nats && cargo test
+      - cd crates/infrastructure/docker && cargo fmt --check
+      - cd crates/infrastructure/docker && cargo clippy --all-targets -- -D warnings
+      - cd crates/infrastructure/docker && cargo test
+      - cd crates/infrastructure/docker && cargo test --test sandbox -- --ignored
       - cd runner && cargo fmt --check
       - cd runner && cargo clippy --all-targets -- -D warnings
       - cd runner && cargo test
-      - cd runner && cargo test --test sandbox --test worker -- --ignored
+      - cd runner && cargo test --test worker -- --ignored
 
   # rust-analyzer for the browser, natively and for wasm, with the tests over the built packs.
   ci:analyzer:
@@ -148,7 +160,10 @@ tasks:
       - cd app && cargo fmt
       - cd app && npm run check:fix
       - cd crates/domain && cargo fmt
-      - cd crates/nats && cargo fmt
+      - cd crates/application && cargo fmt
+      - cd crates/infrastructure/postgres && cargo fmt
+      - cd crates/infrastructure/nats && cargo fmt
+      - cd crates/infrastructure/docker && cargo fmt
       - cd runner && cargo fmt
       - cd crates/analyzer && cargo fmt
 

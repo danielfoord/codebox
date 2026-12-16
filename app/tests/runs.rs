@@ -4,8 +4,10 @@
 use std::time::Duration;
 
 use async_nats::jetstream;
-use codebox_domain::{Channel, Mode, OutputStream, RunEvent, RunFailure, RunId, RunRequest, Stage};
-use codebox_nats::{PublishFailed, cancel_subject, ensure_streams, events_subject};
+use codebox_application::ports::EnqueueError;
+use codebox_domain::{Channel, Mode, OutputStream, RunEvent, RunId, RunRequest, Stage};
+use codebox_nats::runs::enqueue_error;
+use codebox_nats::{cancel_subject, ensure_streams, events_subject};
 use futures::StreamExt;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -231,7 +233,7 @@ async fn a_full_stream_is_reported_as_queue_full() {
     publish().await.unwrap();
     let refused = publish().await.unwrap_err();
     let _ = js.delete_stream(stream.cached_info().config.name.clone()).await;
-    assert!(matches!(PublishFailed::from(refused), PublishFailed::QueueFull));
+    assert!(matches!(enqueue_error(refused), EnqueueError::Full));
 }
 
 #[laravel::test]
@@ -262,48 +264,4 @@ async fn cancel_asks_the_runner_to_stop(app: Application) {
         .await
         .expect("the cancel request reached NATS")
         .expect("subscription open");
-}
-
-/// A run whose runner never reports: its follower gets a `NoReport` failure once the deadline passes, rather than
-/// waiting forever. Paused time makes the deadline pass at once.
-#[tokio::test(start_paused = true)]
-async fn a_run_silent_past_the_deadline_is_reported_lost() {
-    let log = futures::stream::iter([Ok::<_, ()>((1, RunEvent::Queued))]).chain(futures::stream::pending());
-
-    let updates: Vec<_> = app::runs::follow(log, Duration::from_secs(210)).collect().await;
-
-    let lost = RunEvent::Failed {
-        reason: RunFailure::NoReport,
-    };
-    assert_eq!(
-        updates,
-        [
-            Ok(app::runs::Update {
-                sequence: Some(1),
-                event: RunEvent::Queued
-            }),
-            Ok(app::runs::Update {
-                sequence: None,
-                event: lost
-            }),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn following_ends_after_the_final_event() {
-    let exited = finished_run().pop().unwrap();
-    let log = futures::stream::iter([Ok::<_, ()>((1, RunEvent::Queued)), Ok((2, exited.clone()))])
-        .chain(futures::stream::pending());
-
-    let updates: Vec<_> = app::runs::follow(log, Duration::from_secs(210)).collect().await;
-
-    assert_eq!(
-        updates.last(),
-        Some(&Ok(app::runs::Update {
-            sequence: Some(2),
-            event: exited
-        }))
-    );
-    assert_eq!(updates.len(), 2);
 }

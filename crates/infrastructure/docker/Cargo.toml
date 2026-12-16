@@ -1,0 +1,19 @@
+[package]
+name = "codebox-docker"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Codebox's Docker adapter: sandbox containers under gVisor"
+
+[dependencies]
+codebox-application = { path = "../../application" }
+codebox-domain = { path = "../../domain" }
+tar = "0.4.46"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["full"] }

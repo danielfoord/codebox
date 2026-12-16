@@ -2,7 +2,7 @@
 
 #![allow(clippy::disallowed_methods, reason = "the tests check what reached the table")]
 
-use app::models::Project;
+use codebox_postgres::records::ProjectRecord;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -17,8 +17,8 @@ fn share(main: &str) -> Value {
     json!({ "channel": "stable", "files": files(main) })
 }
 
-async fn only_project() -> Project {
-    let mut projects = Project::query().get().await.unwrap();
+async fn only_project() -> ProjectRecord {
+    let mut projects = ProjectRecord::query().get().await.unwrap();
     assert_eq!(projects.len(), 1, "one snapshot");
     projects.remove(0)
 }
@@ -60,18 +60,18 @@ async fn the_same_project_shares_to_the_same_link(app: Application) {
         .json(json!({ "channel": "nightly", "files": files("fn main() {}\n") }))
         .await
         .assert_redirect();
-    assert_eq!(Project::query().count().await.unwrap(), 2);
+    assert_eq!(ProjectRecord::query().count().await.unwrap(), 2);
 }
 
 #[laravel::test]
 async fn a_project_changed_from_a_snapshot_records_it(app: Application) {
-    let parent = Project::factory().create().await.unwrap();
+    let parent = ProjectRecord::factory().create().await.unwrap();
     app.post("/p")
         .json(json!({ "channel": "stable", "files": files("fn main() { 1; }\n"), "parent": parent.id }))
         .await
         .assert_redirect();
-    let child = Project::query()
-        .filter(Project::parent_id.eq(parent.id.as_str()))
+    let child = ProjectRecord::query()
+        .filter(ProjectRecord::parent_id.eq(parent.id.as_str()))
         .first()
         .await
         .unwrap();
@@ -96,7 +96,7 @@ async fn projects_the_sandbox_would_refuse_are_not_shared(app: Application) {
         .await
         .assert_unprocessable()
         .assert_json_path("errors.share.0", "That isn’t a project Codebox can share.");
-    assert_eq!(Project::query().count().await.unwrap(), 0);
+    assert_eq!(ProjectRecord::query().count().await.unwrap(), 0);
 }
 
 #[laravel::test]
@@ -133,7 +133,7 @@ async fn an_address_may_share_ten_new_projects_a_minute(app: Application) {
 
 #[laravel::test]
 async fn new_projects_stop_at_the_daily_cap(app: Application) {
-    Project::factory()
+    ProjectRecord::factory()
         .state(|project, _| project.bytes(codebox_domain::sharing::DAILY_BYTES as i32))
         .create()
         .await
