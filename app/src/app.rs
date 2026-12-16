@@ -1,16 +1,17 @@
-use codebox_postgres::setup::{self, Users};
 use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia};
+use laravel::{Application, inertia, model};
+
+use codebox_postgres::records::UserRecord;
 
 use crate::http::middleware::HandleInertiaRequests;
 use crate::{routes, services};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_migrations(setup::migrations())
-        .with_schema(setup::schema())
+        .with_migrations(codebox_postgres::migrations())
+        .with_schema(codebox_postgres::schema())
         .with_auth(|auth, _| {
-            auth.session::<Users>();
+            auth.session::<model::Users<UserRecord>>();
         })
         .with_routing(|routing, _| {
             routing

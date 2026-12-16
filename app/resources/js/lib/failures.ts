@@ -1,7 +1,7 @@
 import type { Failure, RunState } from './run.svelte';
 
 /**
- * The sandbox's limits, as crates/domain's `runs::limits` (`BUILD`, `RUN`, `FORMAT`, `OUTPUT_BYTES`) sets them.
+ * The sandbox's limits, as crates/domain's `run::limits` (`BUILD`, `RUN`, `FORMAT`, `OUTPUT_BYTES`) sets them.
  */
 export const BUILD_LIMIT_SECONDS = 45;
 export const RUN_LIMIT_SECONDS = 10;

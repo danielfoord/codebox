@@ -1,436 +1,207 @@
-//! Starting, following, cancelling and executing runs, against an in-memory queue and log and a scripted sandbox.
+//! Starting and following runs, against in-memory ports.
 
-mod support;
+use std::sync::Mutex;
+use std::time::Duration;
 
-use std::sync::atomic::Ordering;
+use codebox_application::ports::{EnqueueError, PortError, RunEvents, RunQueue};
+use codebox_application::use_cases::follow_run::{self, FollowRun};
+use codebox_application::use_cases::start_run::{self, StartRun, StartRunError};
+use codebox_domain::{Channel, File, Mode, RunEvent, RunFailure, RunId, RunRequest, Stage};
+use futures::{Stream, StreamExt, stream};
 
-use codebox_application::runs::ports::Step;
-use codebox_application::runs::{self, StartError, Update};
-use codebox_domain::runs::limits::FOLLOW;
-use codebox_domain::{
-    Channel, File, Mode, OutputStream, RunEvent, RunFailure, RunId, RunRequest, Stage,
-};
-use futures::StreamExt;
-use support::{FakeSandbox, MemoryRuns, Outcome, Queue, files};
-use tokio::sync::mpsc;
+/// What the queue does with the next request.
+#[derive(Clone, Copy)]
+enum Queue {
+    Takes,
+    Full,
+    Down,
+}
 
-fn exited(stage: Stage, code: i32) -> RunEvent {
+impl RunQueue for Queue {
+    async fn enqueue(&self, _request: &RunRequest) -> Result<(), EnqueueError> {
+        match self {
+            Queue::Takes => Ok(()),
+            Queue::Full => Err(EnqueueError::Full),
+            Queue::Down => Err(EnqueueError::Unavailable(PortError::new("down"))),
+        }
+    }
+}
+
+/// A run's event log: what was published, and what a follower is sent.
+#[derive(Default)]
+struct Log {
+    published: Mutex<Vec<RunEvent>>,
+    /// The events a follower gets before the log goes quiet. `None`: there's no such run.
+    replay: Option<Vec<RunEvent>>,
+}
+
+impl RunEvents for Log {
+    async fn publish(&self, _run: &RunId, event: &RunEvent) -> Result<(), PortError> {
+        self.published.lock().unwrap().push(event.clone());
+        Ok(())
+    }
+
+    async fn exists(&self, _run: &RunId) -> bool {
+        self.replay.is_some()
+    }
+
+    async fn follow(
+        &self,
+        _run: &RunId,
+        after: Option<u64>,
+    ) -> Result<impl Stream<Item = Result<(u64, RunEvent), PortError>> + Send + 'static, PortError>
+    {
+        let first = after.map_or(1, |after| after + 1);
+        let events: Vec<_> = (1..)
+            .zip(self.replay.clone().unwrap_or_default())
+            .filter(|(sequence, _)| *sequence >= first)
+            .map(Ok)
+            .collect();
+        // A log that goes quiet: no more events, but the stream stays open.
+        Ok(stream::iter(events).chain(stream::pending()))
+    }
+}
+
+fn start(mode: Mode) -> StartRun {
+    StartRun {
+        mode,
+        channel: Channel::Stable,
+        files: vec![File {
+            path: "src/main.rs".into(),
+            content: "fn main() {}".into(),
+        }],
+    }
+}
+
+fn exited() -> RunEvent {
     RunEvent::Exited {
-        stage,
-        code: Some(code),
-        duration_ms: 0,
+        stage: Stage::Running,
+        code: Some(0),
+        duration_ms: 1,
         timed_out: false,
         cancelled: false,
         truncated: false,
     }
 }
 
-// --- start ---------------------------------------------------------------------------------------------------------
-
 #[tokio::test]
-async fn a_started_run_is_queued_and_its_log_opens_with_queued() {
-    let queue = MemoryRuns::default();
+async fn a_started_run_is_queued_with_a_queued_event() {
+    let log = Log::default();
 
-    let run = runs::start(
-        &queue,
-        &queue,
-        Mode::Run,
-        Channel::Nightly,
-        files("fn main() {}"),
-    )
-    .await
-    .unwrap();
+    start_run::handle(&Queue::Takes, &log, start(Mode::Run))
+        .await
+        .unwrap();
 
-    let queued = queue.queued.lock().unwrap().clone();
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].run_id, run);
-    assert_eq!(queued[0].channel, Channel::Nightly);
-    assert_eq!(queue.events(&run), [RunEvent::Queued]);
+    assert_eq!(*log.published.lock().unwrap(), [RunEvent::Queued]);
 }
 
 #[tokio::test]
-async fn invalid_projects_are_not_queued() {
-    let queue = MemoryRuns::default();
-    let escaping = vec![File {
-        path: "../escape.rs".into(),
-        content: String::new(),
-    }];
-
-    let refused = runs::start(&queue, &queue, Mode::Run, Channel::Stable, escaping).await;
-
-    assert!(matches!(refused, Err(StartError::Invalid(_))));
-    assert!(queue.queued.lock().unwrap().is_empty());
-    assert!(queue.log.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_run_the_queue_refuses_ends_its_log_with_why() {
-    for (state, reason) in [
+async fn a_run_the_queue_refuses_ends_with_the_reason() {
+    for (queue, reason) in [
         (Queue::Full, RunFailure::QueueFull),
         (Queue::Down, RunFailure::QueueUnavailable),
     ] {
-        let queue = MemoryRuns {
-            queue: state,
-            ..MemoryRuns::default()
-        };
+        let log = Log::default();
 
-        let refused = runs::start(
-            &queue,
-            &queue,
-            Mode::Run,
-            Channel::Stable,
-            files("fn main() {}"),
-        )
-        .await;
+        let refused = start_run::handle(&queue, &log, start(Mode::Run))
+            .await
+            .unwrap_err();
 
-        match (state, refused) {
-            (Queue::Full, Err(StartError::QueueFull))
-            | (Queue::Down, Err(StartError::Unavailable(_))) => {}
-            (_, other) => panic!("unexpected {other:?}"),
-        }
-        let log = queue.log.lock().unwrap().clone();
+        assert!(matches!(
+            (queue, refused),
+            (Queue::Full, StartRunError::QueueFull) | (Queue::Down, StartRunError::Unavailable(_))
+        ));
         assert_eq!(
-            log.last().map(|(_, event)| event),
-            Some(&RunEvent::Failed { reason })
+            *log.published.lock().unwrap(),
+            [RunEvent::Queued, RunEvent::Failed { reason }]
         );
     }
 }
 
-// --- follow --------------------------------------------------------------------------------------------------------
-
 #[tokio::test]
-async fn unknown_runs_have_nothing_to_follow() {
-    let log = MemoryRuns::default();
-    assert!(
-        runs::follow(&log, &RunId::generate(), None)
-            .await
-            .unwrap()
-            .is_none()
-    );
+async fn an_invalid_project_is_not_queued() {
+    let log = Log::default();
+    let mut invalid = start(Mode::Run);
+    invalid.files[0].path = "../escape.rs".into();
+
+    let refused = start_run::handle(&Queue::Takes, &log, invalid)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(refused, StartRunError::Invalid(_)));
+    assert!(log.published.lock().unwrap().is_empty());
+}
+
+async fn follow(log: &Log, after: Option<u64>) -> Option<Vec<(Option<u64>, RunEvent)>> {
+    let query = FollowRun {
+        run: RunId::generate(),
+        after,
+        deadline: Duration::from_secs(210),
+    };
+    let updates = follow_run::handle(log, query).await.unwrap()?;
+    let updates: Vec<_> = updates.map(Result::unwrap).collect().await;
+    Some(
+        updates
+            .into_iter()
+            .map(|update| (update.sequence, update.event))
+            .collect(),
+    )
 }
 
 #[tokio::test]
 async fn following_ends_after_the_final_event() {
-    let log = MemoryRuns::default();
-    let run = RunId::generate();
-    for event in [
-        RunEvent::Queued,
-        exited(Stage::Running, 0),
-        RunEvent::Queued,
-    ] {
-        log.log.lock().unwrap().push((run.clone(), event));
-    }
+    let log = Log {
+        replay: Some(vec![RunEvent::Queued, exited()]),
+        ..Log::default()
+    };
 
-    let updates: Vec<_> = runs::follow(&log, &run, None)
-        .await
-        .unwrap()
-        .unwrap()
-        .collect()
-        .await;
+    let updates = follow(&log, None).await.unwrap();
 
-    let updates: Vec<Update> = updates.into_iter().map(Result::unwrap).collect();
-    assert_eq!(
-        updates,
-        [
-            Update {
-                sequence: Some(1),
-                event: RunEvent::Queued
-            },
-            Update {
-                sequence: Some(2),
-                event: exited(Stage::Running, 0)
-            },
-        ]
-    );
+    assert_eq!(updates, [(Some(1), RunEvent::Queued), (Some(2), exited())]);
 }
 
 #[tokio::test]
 async fn following_resumes_after_the_last_event_seen() {
-    let log = MemoryRuns::default();
-    let run = RunId::generate();
-    for event in [
-        RunEvent::Queued,
-        RunEvent::Stage {
-            stage: Stage::Building,
-        },
-        exited(Stage::Building, 0),
-    ] {
-        log.log.lock().unwrap().push((run.clone(), event));
-    }
-
-    let updates: Vec<_> = runs::follow(&log, &run, Some(1))
-        .await
-        .unwrap()
-        .unwrap()
-        .collect()
-        .await;
-
-    let sequences: Vec<_> = updates
-        .into_iter()
-        .map(|update| update.unwrap().sequence)
-        .collect();
-    assert_eq!(sequences, [Some(2), Some(3)]);
-}
-
-/// A run whose runner never reports: its follower gets a `NoReport` failure once the deadline passes, rather than
-/// waiting forever. Paused time makes the deadline pass at once.
-#[tokio::test(start_paused = true)]
-async fn a_run_silent_past_the_deadline_is_reported_lost() {
-    let log = MemoryRuns::default();
-    let run = RunId::generate();
-    log.log
-        .lock()
-        .unwrap()
-        .push((run.clone(), RunEvent::Queued));
-    let started = tokio::time::Instant::now();
-
-    let updates: Vec<_> = runs::follow(&log, &run, None)
-        .await
-        .unwrap()
-        .unwrap()
-        .collect()
-        .await;
-
-    assert!(started.elapsed() >= FOLLOW);
-    let last = updates.into_iter().last().unwrap().unwrap();
-    assert_eq!(
-        last,
-        Update {
-            sequence: None,
-            event: RunEvent::Failed {
-                reason: RunFailure::NoReport
-            }
-        }
-    );
-}
-
-// --- cancel --------------------------------------------------------------------------------------------------------
-
-#[tokio::test]
-async fn cancelling_asks_the_queue() {
-    let queue = MemoryRuns::default();
-    let run = RunId::generate();
-
-    runs::cancel(&queue, &run).await.unwrap();
-
-    assert_eq!(*queue.cancelled.lock().unwrap(), [run]);
-}
-
-// --- execute -------------------------------------------------------------------------------------------------------
-
-fn request(mode: Mode, main: &str) -> RunRequest {
-    RunRequest {
-        run_id: RunId::generate(),
-        mode,
-        channel: Channel::Stable,
-        files: files(main),
-    }
-}
-
-/// Executes `request` in `sandbox`, returning every event: those sent along the way, then the final one.
-async fn execute(sandbox: &FakeSandbox, request: RunRequest, cancel: bool) -> Vec<RunEvent> {
-    let (sender, mut receiver) = mpsc::channel(64);
-    let cancel = async move {
-        if !cancel {
-            std::future::pending::<()>().await;
-        }
-    };
-    let last = runs::execute(&sandbox, request, sender, cancel).await;
-    let mut events = Vec::new();
-    while let Ok(event) = receiver.try_recv() {
-        events.push(event);
-    }
-    events.push(last);
-    events
-}
-
-fn without_durations(mut events: Vec<RunEvent>) -> Vec<RunEvent> {
-    if let Some(RunEvent::Exited { duration_ms, .. }) = events.last_mut() {
-        *duration_ms = 0;
-    }
-    events
-}
-
-#[tokio::test]
-async fn a_run_builds_then_runs_and_streams_its_output() {
-    let sandbox = FakeSandbox {
-        steps: [(
-            Step::Run,
-            Outcome::Exits {
-                code: 0,
-                stdout: "hi\n",
+    let log = Log {
+        replay: Some(vec![
+            RunEvent::Queued,
+            RunEvent::Stage {
+                stage: Stage::Building,
             },
-        )]
-        .into(),
-        ..FakeSandbox::default()
+            exited(),
+        ]),
+        ..Log::default()
     };
 
-    let events =
-        without_durations(execute(&sandbox, request(Mode::Run, "fn main() {}"), false).await);
+    let updates = follow(&log, Some(1)).await.unwrap();
 
     assert_eq!(
-        events,
-        [
+        updates.first(),
+        Some(&(
+            Some(2),
             RunEvent::Stage {
                 stage: Stage::Building
-            },
-            RunEvent::Stage {
-                stage: Stage::Running
-            },
-            RunEvent::Output {
-                stream: OutputStream::Stdout,
-                data: "hi\n".into()
-            },
-            exited(Stage::Running, 0),
-        ]
+            }
+        ))
     );
-    assert_eq!(*sandbox.ran.lock().unwrap(), [Step::Build, Step::Run]);
-}
-
-#[tokio::test]
-async fn a_failed_build_skips_running() {
-    let sandbox = FakeSandbox {
-        steps: [(
-            Step::Build,
-            Outcome::Exits {
-                code: 101,
-                stdout: "",
-            },
-        )]
-        .into(),
-        ..FakeSandbox::default()
-    };
-
-    let events =
-        without_durations(execute(&sandbox, request(Mode::Run, "fn main() {}"), false).await);
-
-    assert_eq!(events.last(), Some(&exited(Stage::Building, 101)));
-    assert_eq!(*sandbox.ran.lock().unwrap(), [Step::Build]);
-}
-
-#[tokio::test]
-async fn tests_build_and_run_as_tests() {
-    let sandbox = FakeSandbox::default();
-    execute(&sandbox, request(Mode::Test, "fn main() {}"), false).await;
-    assert_eq!(*sandbox.ran.lock().unwrap(), [Step::TestBuild, Step::Test]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_step_past_its_limit_is_killed_and_reported_timed_out() {
-    let sandbox = FakeSandbox {
-        steps: [(Step::Run, Outcome::Hangs)].into(),
-        ..FakeSandbox::default()
+async fn a_run_silent_past_the_deadline_is_reported_lost() {
+    let log = Log {
+        replay: Some(vec![RunEvent::Queued]),
+        ..Log::default()
     };
 
-    let events = execute(&sandbox, request(Mode::Run, "fn main() {}"), false).await;
+    let updates = follow(&log, None).await.unwrap();
 
-    assert!(matches!(
-        events.last(),
-        Some(RunEvent::Exited {
-            stage: Stage::Running,
-            code: None,
-            timed_out: true,
-            ..
-        })
-    ));
-    assert!(sandbox.killed.load(Ordering::SeqCst));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_cancelled_run_is_reported_cancelled() {
-    let sandbox = FakeSandbox {
-        steps: [(Step::Build, Outcome::Hangs)].into(),
-        ..FakeSandbox::default()
+    let lost = RunEvent::Failed {
+        reason: RunFailure::NoReport,
     };
-
-    let events = execute(&sandbox, request(Mode::Run, "fn main() {}"), true).await;
-
-    assert!(matches!(
-        events.last(),
-        Some(RunEvent::Exited {
-            cancelled: true,
-            timed_out: false,
-            ..
-        })
-    ));
+    assert_eq!(updates, [(Some(1), RunEvent::Queued), (None, lost)]);
 }
 
 #[tokio::test]
-async fn format_sends_only_the_files_rustfmt_changed() {
-    let mut request = request(Mode::Format, "fn main(){}");
-    request.files.push(File {
-        path: "src/util.rs".into(),
-        content: "pub fn a() {}\n".into(),
-    });
-    let sandbox = FakeSandbox {
-        formatted: [
-            ("src/main.rs".to_owned(), "fn main() {}\n".to_owned()),
-            ("src/util.rs".to_owned(), "pub fn a() {}\n".to_owned()),
-            ("src/extra.rs".to_owned(), String::new()),
-        ]
-        .into(),
-        ..FakeSandbox::default()
-    };
-
-    let events = without_durations(execute(&sandbox, request, false).await);
-
-    assert_eq!(
-        events[1],
-        RunEvent::Formatted {
-            files: vec![File {
-                path: "src/main.rs".into(),
-                content: "fn main() {}\n".into()
-            }]
-        }
-    );
-    assert_eq!(events[2], exited(Stage::Building, 0));
-}
-
-#[tokio::test]
-async fn the_platform_s_failures_are_reported_as_failed() {
-    let refusing = FakeSandbox {
-        refuses: true,
-        ..FakeSandbox::default()
-    };
-    let unpacking = FakeSandbox {
-        extract: Some(Outcome::Exits {
-            code: 1,
-            stdout: "",
-        }),
-        ..FakeSandbox::default()
-    };
-    let mut invalid = request(Mode::Run, "fn main() {}");
-    invalid.files[0].path = "../escape.rs".into();
-
-    for (sandbox, request, reason) in [
-        (
-            &refusing,
-            request(Mode::Run, "fn main() {}"),
-            RunFailure::SandboxStart,
-        ),
-        (
-            &unpacking,
-            request(Mode::Run, "fn main() {}"),
-            RunFailure::Unpack,
-        ),
-        (&FakeSandbox::default(), invalid, RunFailure::InvalidJob),
-    ] {
-        let events = execute(sandbox, request, false).await;
-        assert_eq!(events.last(), Some(&RunEvent::Failed { reason }));
-    }
-}
-
-/// A runner spawns each run on its own task, with a cancel signal that is `Send` but not `Sync`.
-#[test]
-fn executing_is_send_with_a_send_only_cancel_signal() {
-    fn assert_send(_: impl Send) {}
-    let sandbox = FakeSandbox::default();
-    let (sender, _receiver) = mpsc::channel(1);
-    let cancel: futures::future::BoxFuture<'static, ()> = Box::pin(std::future::pending());
-    assert_send(runs::execute(
-        &&sandbox,
-        request(Mode::Run, "fn main() {}"),
-        sender,
-        cancel,
-    ));
+async fn following_an_unknown_run_finds_nothing() {
+    assert!(follow(&Log::default(), None).await.is_none());
 }

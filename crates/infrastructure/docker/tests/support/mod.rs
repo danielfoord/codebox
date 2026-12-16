@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use codebox_docker::DockerSandbox;
+use codebox_docker::{DockerSandbox, OWNER_LABEL};
 use codebox_domain::{File, OutputStream, RunEvent, Stage};
 
 /// SANDBOX_IMAGE and RUNNER_RUNTIME select the image and runtime (default: codebox-sandbox:dev, runc).
@@ -20,7 +20,7 @@ pub fn sandbox() -> DockerSandbox {
 pub fn containers(owner: &str) -> usize {
     let listed = std::process::Command::new("docker")
         .args(["ps", "--all", "--quiet", "--filter"])
-        .arg(format!("label={}={owner}", codebox_docker::OWNER_LABEL))
+        .arg(format!("label={OWNER_LABEL}={owner}"))
         .output()
         .expect("docker runs");
     String::from_utf8_lossy(&listed.stdout)

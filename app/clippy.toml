@@ -1,13 +1,38 @@
-# The database is the postgres crate's (crates/infrastructure/postgres): its models are private to it, so the app
-# can't query them. Laravel's query builder, raw SQL and transactions would still reach the database from here; refuse
-# them (docs/architecture.md, *Layers*).
+# The app reaches the database only through the infrastructure's unit of work and repositories (docs/architecture.md,
+# *Layers*). A model query, a raw query or a transaction here is refused, so the repositories stay the whole contract
+# between the application and the database.
 disallowed-methods = [
-    { path = "laravel::db::table", reason = "the database is reached only through the postgres crate's adapters" },
-    { path = "laravel::db::begin", reason = "the database is reached only through the postgres crate's adapters" },
-    { path = "laravel::db::transaction", reason = "the database is reached only through the postgres crate's adapters" },
-    { path = "laravel::db::connection", reason = "the database is reached only through the postgres crate's adapters" },
-    { path = "laravel::db::default_connection", reason = "the database is reached only through the postgres crate's adapters" },
+    { path = "codebox_postgres::records::project::ProjectRecord::query", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::all", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::find", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::find_or_fail", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::find_many", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::first_where", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::first_or_create", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::project::ProjectRecord::update_or_create", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::query", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::all", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::find", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::find_or_fail", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::find_many", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::first_where", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::first_or_create", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "codebox_postgres::records::user::UserRecord::update_or_create", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "laravel::db::table", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "laravel::db::begin", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "laravel::db::transaction", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "laravel::db::connection", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "laravel::db::default_connection", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
 ]
 disallowed-macros = [
-    { path = "laravel::db::query", reason = "the database is reached only through the postgres crate's adapters" },
+    { path = "laravel::db::query", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+    { path = "laravel::model::create", reason = "reach the database through a repository in crates/infrastructure/postgres/src/" },
+]
+
+# Only src/services.rs, the composition root, names an adapter; everything else takes it from there.
+disallowed-types = [
+    { path = "codebox_postgres::Database", reason = "take the port's adapter from crate::services (Inject<..>): only the composition root picks adapters" },
+    { path = "codebox_postgres::rate_limits::RateLimits", reason = "take the port's adapter from crate::services (Inject<..>): only the composition root picks adapters" },
+    { path = "codebox_postgres::addresses::Addresses", reason = "take the port's adapter from crate::services (Inject<..>): only the composition root picks adapters" },
+    { path = "codebox_nats::runs::Runs", reason = "take the port's adapter from crate::services (Inject<..>): only the composition root picks adapters" },
 ]

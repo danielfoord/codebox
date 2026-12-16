@@ -8,6 +8,8 @@ runner/target
 sandbox/target
 crates/domain/target
 crates/application/target
-crates/infrastructure/*/target
+crates/infrastructure/postgres/target
+crates/infrastructure/nats/target
+crates/infrastructure/docker/target
 crates/analyzer/target
 app/public/analyzer

@@ -16,17 +16,11 @@ pub async fn show(Params(file): Params<String>, request: Request) -> Response {
     if !is_build_file(&file) {
         return laravel::abort(StatusCode::NOT_FOUND).into_response();
     }
-    let path = laravel::config()
-        .app
-        .public_path(format!("{DIRECTORY}/{file}"));
+    let path = laravel::config().app.public_path(format!("{DIRECTORY}/{file}"));
     if !path.is_file() {
         return laravel::abort(StatusCode::NOT_FOUND).into_response();
     }
-    let cache_control = if file == MANIFEST {
-        REVALIDATE
-    } else {
-        IMMUTABLE
-    };
+    let cache_control = if file == MANIFEST { REVALIDATE } else { IMMUTABLE };
 
     // `File` can't send precompressed copies; tower's `ServeFile`, beneath it, can: it picks the encoding,
     // sets `Content-Encoding` and `Vary`, and answers conditional and range requests.
@@ -36,9 +30,7 @@ pub async fn show(Params(file): Params<String>, request: Request) -> Response {
         .oneshot(request.into_http())
         .await
         .unwrap_or_else(|never| match never {});
-    served
-        .into_response()
-        .with_header("cache-control", cache_control)
+    served.into_response().with_header("cache-control", cache_control)
 }
 
 /// Whether `file` is a name the build gives: letters, digits, `-` and `_`, then `.js`, `.wasm` or `.json`.

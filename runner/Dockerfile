@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# Build context is the repo root: the runner uses crates/domain, which embeds sandbox/Cargo.toml as its crate
-# allowlist, crates/application, and its NATS and Docker adapters under crates/infrastructure.
+# Build context is the repo root: the runner is wired from crates/infrastructure/{nats,docker},
+# crates/application and crates/domain, which embeds sandbox/Cargo.toml as its crate allowlist.
 FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY sandbox/Cargo.toml sandbox/Cargo.toml

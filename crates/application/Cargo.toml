@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
-description = "Codebox's use cases, and the ports (traits) they need from the outside world"
+description = "Codebox's use cases and the ports they need"
 
 [dependencies]
 codebox-domain = { path = "../domain" }

@@ -1,11 +1,13 @@
-//! `POST /runs`, `GET /runs/{run}/events` and `POST /runs/{run}/cancel` against a real NATS (NATS_URL, default nats://127.0.0.1:4222; `task infra:up`).
+//! The run endpoints against a real NATS (NATS_URL, default nats://127.0.0.1:4222; `task infra:up`).
 //! Each test plays the runner itself: it takes the job off the queue and publishes the run's events.
 
 use std::time::Duration;
 
 use async_nats::jetstream;
+use codebox_application::ports::EnqueueError;
 use codebox_domain::{Channel, Mode, OutputStream, RunEvent, RunId, RunRequest, Stage};
-use codebox_nats::setup::{cancel_subject, ensure_streams, events_subject};
+use codebox_nats::runs::enqueue_error;
+use codebox_nats::{cancel_subject, ensure_streams, events_subject};
 use futures::StreamExt;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -75,12 +77,8 @@ impl FakeRunner {
 
 fn finished_run() -> Vec<RunEvent> {
     vec![
-        RunEvent::Stage {
-            stage: Stage::Building,
-        },
-        RunEvent::Stage {
-            stage: Stage::Running,
-        },
+        RunEvent::Stage { stage: Stage::Building },
+        RunEvent::Stage { stage: Stage::Running },
         RunEvent::Output {
             stream: OutputStream::Stdout,
             data: "hi\n".into(),
@@ -164,10 +162,7 @@ async fn resumes_after_the_last_event_id(app: Application) {
     runner.publish(&run, &finished_run()).await;
 
     let full = app.get(format!("/runs/{run}/events")).await.text();
-    let ids: Vec<&str> = full
-        .lines()
-        .filter_map(|line| line.strip_prefix("id: "))
-        .collect();
+    let ids: Vec<&str> = full.lines().filter_map(|line| line.strip_prefix("id: ")).collect();
     assert_eq!(ids.len(), 5, "{full}");
 
     // A browser that saw `queued` and `building` reconnects.
@@ -212,6 +207,33 @@ async fn rejects_malformed_requests(app: Application) {
         .json(json!({ "mode": "run", "channel": "beta", "files": starter() }))
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// JetStream refuses a publish to a full `DiscardPolicy::New` stream with an error code; the queue
+/// reads that code, not the error's wording, to tell a full queue from a broken one.
+#[tokio::test]
+async fn a_full_stream_is_reported_as_queue_full() {
+    use async_nats::jetstream::stream::{Config, DiscardPolicy};
+
+    let js = jetstream::new(async_nats::connect(nats_url()).await.unwrap());
+    let name = format!("TEST_FULL_{}", RunId::generate().as_str().replace('-', ""));
+    let subject = format!("test.full.{name}");
+    let stream = js
+        .create_stream(Config {
+            name: name.clone(),
+            subjects: vec![subject.clone()],
+            max_messages: 1,
+            discard: DiscardPolicy::New,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let publish = async || js.publish(subject.clone(), "job".into()).await.unwrap().await;
+
+    publish().await.unwrap();
+    let refused = publish().await.unwrap_err();
+    let _ = js.delete_stream(stream.cached_info().config.name.clone()).await;
+    assert!(matches!(enqueue_error(refused), EnqueueError::Full));
 }
 
 #[laravel::test]

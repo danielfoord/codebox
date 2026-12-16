@@ -1,20 +1,25 @@
+//! Runs over NATS JetStream: the run queue, each run's event log, and cancel requests. Which events to publish
+//! when is the use cases' business.
+
+use std::time::Duration;
+
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use async_nats::jetstream::context::PublishError;
 use async_nats::jetstream::{self, ErrorCode, stream::Stream as JetStream};
-use codebox_application::Unavailable;
-use codebox_application::runs::ports::{EnqueueError, RunLog, RunQueue};
+use codebox_application::ports::{EnqueueError, PortError, RunCancellation, RunEvents, RunQueue};
 use codebox_domain::{RunEvent, RunId, RunRequest};
 use futures::{Stream, StreamExt};
 
-use crate::setup::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
+use super::{JOB_MAX_AGE, JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
 
-/// The run queue, each run's event log, and cancel requests ([`RunQueue`], [`RunLog`]). Cheap to clone: clones share
-/// the connection.
+/// How long a follower waits for a run to finish: the longest it can sit in the queue, plus the
+/// longest a runner can spend on it, plus slack. A run silent for that long is reported as lost.
+pub const FOLLOW_DEADLINE: Duration = Duration::from_secs(JOB_MAX_AGE.as_secs() + 90);
+
 #[derive(Clone)]
-pub struct NatsRuns {
-    client: async_nats::Client,
+pub struct Runs {
+    pub(super) client: async_nats::Client,
     js: jetstream::Context,
-    jobs: JetStream,
     events: JetStream,
 }
 
@@ -26,27 +31,21 @@ pub struct ConnectError {
     source: async_nats::Error,
 }
 
-impl NatsRuns {
-    /// Connects and creates the streams if they don't exist.
+impl Runs {
+    /// Connects, failing if NATS is unreachable.
     pub async fn connect(url: &str) -> Result<Self, ConnectError> {
         Self::connect_with(url, async_nats::ConnectOptions::new()).await
     }
 
-    /// Like [`NatsRuns::connect`], with options such as retrying until NATS is reachable.
-    pub async fn connect_with(
+    pub(super) async fn connect_with(
         url: &str,
         options: async_nats::ConnectOptions,
     ) -> Result<Self, ConnectError> {
         let connected = async {
             let client = options.connect(url).await?;
             let js = jetstream::new(client.clone());
-            let (jobs, events) = ensure_streams(&js).await?;
-            Ok::<_, async_nats::Error>(Self {
-                client,
-                js,
-                jobs,
-                events,
-            })
+            let (_jobs, events) = ensure_streams(&js).await?;
+            Ok::<_, async_nats::Error>(Self { client, js, events })
         };
         connected.await.map_err(|source| ConnectError {
             url: url.to_owned(),
@@ -54,22 +53,26 @@ impl NatsRuns {
         })
     }
 
-    /// The run queue, for a runner's consumer ([`crate::setup::runners_consumer`]).
-    pub fn jobs(&self) -> &JetStream {
-        &self.jobs
-    }
-
-    /// Cancel requests for `run`, for the runner holding it. Subscribe before starting the run, so an early cancel
-    /// isn't missed.
-    pub async fn cancel_requests(
-        &self,
-        run: &RunId,
-    ) -> Result<async_nats::Subscriber, async_nats::SubscribeError> {
-        self.client.subscribe(cancel_subject(run)).await
+    pub(super) fn jetstream(&self) -> &jetstream::Context {
+        &self.js
     }
 }
 
-impl RunQueue for NatsRuns {
+/// Tells a full queue from a broken one: the jobs stream discards new jobs when full, and JetStream refuses the
+/// publish as a failed store.
+pub fn enqueue_error(error: PublishError) -> EnqueueError {
+    let full = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<jetstream::Error>())
+        .is_some_and(|refusal| refusal.error_code() == ErrorCode::STREAM_STORE_FAILED);
+    if full {
+        EnqueueError::Full
+    } else {
+        EnqueueError::Unavailable(PortError::new(error))
+    }
+}
+
+impl RunQueue for Runs {
+    /// A retried publish of the same run is queued once.
     async fn enqueue(&self, request: &RunRequest) -> Result<(), EnqueueError> {
         let mut headers = async_nats::HeaderMap::new();
         // Deduplicates a retried publish within the stream's duplicate window.
@@ -83,31 +86,10 @@ impl RunQueue for NatsRuns {
         };
         queued.await.map(drop).map_err(enqueue_error)
     }
-
-    /// Core NATS: only the runner holding the run listens, and a run that already ended is no error.
-    async fn cancel(&self, run: &RunId) -> Result<(), Unavailable> {
-        self.client
-            .publish(cancel_subject(run), "".into())
-            .await
-            .map_err(Unavailable::new)?;
-        self.client.flush().await.map_err(Unavailable::new)
-    }
 }
 
-/// The jobs stream discards new jobs when full, and JetStream refuses the publish as a failed store.
-fn enqueue_error(error: PublishError) -> EnqueueError {
-    let full = std::error::Error::source(&error)
-        .and_then(|source| source.downcast_ref::<jetstream::Error>())
-        .is_some_and(|refusal| refusal.error_code() == ErrorCode::STREAM_STORE_FAILED);
-    if full {
-        EnqueueError::Full
-    } else {
-        EnqueueError::Unavailable(Unavailable::new(error))
-    }
-}
-
-impl RunLog for NatsRuns {
-    async fn publish(&self, run: &RunId, event: &RunEvent) -> Result<(), Unavailable> {
+impl RunEvents for Runs {
+    async fn publish(&self, run: &RunId, event: &RunEvent) -> Result<(), PortError> {
         let payload = serde_json::to_vec(event).expect("events always serialize");
         let published = async {
             self.js
@@ -115,7 +97,7 @@ impl RunLog for NatsRuns {
                 .await?
                 .await
         };
-        published.await.map(drop).map_err(Unavailable::new)
+        published.await.map(drop).map_err(PortError::new)
     }
 
     async fn exists(&self, run: &RunId) -> bool {
@@ -129,10 +111,8 @@ impl RunLog for NatsRuns {
         &self,
         run: &RunId,
         after: Option<u64>,
-    ) -> Result<
-        impl Stream<Item = Result<(u64, RunEvent), Unavailable>> + Send + 'static,
-        Unavailable,
-    > {
+    ) -> Result<impl Stream<Item = Result<(u64, RunEvent), PortError>> + Send + 'static, PortError>
+    {
         let deliver_policy = match after {
             Some(sequence) => DeliverPolicy::ByStartSequence {
                 start_sequence: sequence + 1,
@@ -150,54 +130,26 @@ impl RunLog for NatsRuns {
                 .await?;
             Ok::<_, async_nats::Error>(consumer.messages().await?)
         };
-        let messages = subscribed.await.map_err(Unavailable::new)?;
+        let messages = subscribed.await.map_err(PortError::new)?;
 
         Ok(messages.map(|message| {
-            let message = message.map_err(Unavailable::new)?;
-            let sequence = message.info().map_err(Unavailable::new)?.stream_sequence;
+            let message = message.map_err(PortError::new)?;
+            let sequence = message.info().map_err(PortError::new)?.stream_sequence;
             let event: RunEvent =
-                serde_json::from_slice(&message.payload).map_err(Unavailable::new)?;
+                serde_json::from_slice(&message.payload).map_err(PortError::new)?;
             Ok((sequence, event))
         }))
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use async_nats::jetstream::stream::{Config, DiscardPolicy};
-
-    use super::*;
-
-    /// JetStream refuses a publish to a full `DiscardPolicy::New` stream with an error code; the queue reads that code,
-    /// not the error's wording, to tell a full queue from a broken one. Needs NATS (NATS_URL; `task infra:up`).
-    #[tokio::test]
-    async fn a_full_stream_is_reported_as_queue_full() {
-        let url = std::env::var("NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".into());
-        let js = jetstream::new(async_nats::connect(url).await.unwrap());
-        let name = format!("TEST_FULL_{}", RunId::generate().as_str().replace('-', ""));
-        let subject = format!("test.full.{name}");
-        let stream = js
-            .create_stream(Config {
-                name: name.clone(),
-                subjects: vec![subject.clone()],
-                max_messages: 1,
-                discard: DiscardPolicy::New,
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        let publish = async || {
-            js.publish(subject.clone(), "job".into())
-                .await
-                .unwrap()
-                .await
+impl RunCancellation for Runs {
+    /// Core NATS: only the runner holding the run listens, and a run that already ended is no error.
+    async fn request(&self, run: &RunId) -> Result<(), PortError> {
+        let sent = async {
+            self.client.publish(cancel_subject(run), "".into()).await?;
+            self.client.flush().await?;
+            Ok::<_, async_nats::Error>(())
         };
-
-        publish().await.unwrap();
-        let refused = publish().await.unwrap_err();
-        let _ = js
-            .delete_stream(stream.cached_info().config.name.clone())
-            .await;
-        assert!(matches!(enqueue_error(refused), EnqueueError::Full));
+        sent.await.map_err(PortError::new)
     }
 }

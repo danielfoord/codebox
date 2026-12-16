@@ -53,9 +53,7 @@ jobs:
               run: docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15.3-alpine -js
 
             - name: Check formatting
-              run: |
-                  cargo fmt --check
-                  cd ../crates/infrastructure/postgres && cargo fmt --check
+              run: cargo fmt --check
 
             - uses: Swatinem/rust-cache@v2
               with:
@@ -64,28 +62,25 @@ jobs:
                       crates/infrastructure/postgres
                   cache-on-failure: true
 
-            # The app, and its Postgres adapter against the service database.
+            # The Postgres crate too: it builds on Laravel, as the app does, and the app's tests cover it.
             - name: Lint
               run: |
                   cargo clippy --all-targets -- -D warnings
+                  (cd ../crates/infrastructure/postgres && cargo fmt --check)
                   cd ../crates/infrastructure/postgres && cargo clippy --all-targets -- -D warnings
 
             - name: Test
-              run: |
-                  cargo test
-                  cd ../crates/infrastructure/postgres && cargo test
+              run: cargo test
 
     runner:
         name: Runner
         runs-on: ubuntu-latest
         defaults:
             run:
-                working-directory: .
-        # The crates web and the runner share, the runner's adapters, and the runner (Taskfile.yml's RUNNER_CRATES).
+                working-directory: runner
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
-            CRATES: crates/domain crates/application crates/infrastructure/nats crates/infrastructure/docker runner
         steps:
             - uses: actions/checkout@v7
 
@@ -110,23 +105,38 @@ jobs:
               run: docker run -d --name nats -p 127.0.0.1:4222:4222 nats:2.15.3-alpine -js
 
             - name: Check formatting
-              run: for crate in $CRATES; do (cd "$crate" && cargo fmt --check) || exit 1; done
+              run: |
+                  cargo fmt --check
+                  (cd ../crates/domain && cargo fmt --check)
+                  (cd ../crates/application && cargo fmt --check)
+                  (cd ../crates/infrastructure/nats && cargo fmt --check)
+                  cd ../crates/infrastructure/docker && cargo fmt --check
 
             - uses: Swatinem/rust-cache@v2
               with:
                   workspaces: |
+                      runner
                       crates/domain
                       crates/application
                       crates/infrastructure/nats
                       crates/infrastructure/docker
-                      runner
                   cache-on-failure: true
 
             - name: Lint
-              run: for crate in $CRATES; do (cd "$crate" && cargo clippy --all-targets -- -D warnings) || exit 1; done
+              run: |
+                  cargo clippy --all-targets -- -D warnings
+                  (cd ../crates/domain && cargo clippy --all-targets -- -D warnings)
+                  (cd ../crates/application && cargo clippy --all-targets -- -D warnings)
+                  (cd ../crates/infrastructure/nats && cargo clippy --all-targets -- -D warnings)
+                  cd ../crates/infrastructure/docker && cargo clippy --all-targets -- -D warnings
 
             - name: Unit tests
-              run: for crate in $CRATES; do (cd "$crate" && cargo test) || exit 1; done
+              run: |
+                  cargo test
+                  (cd ../crates/domain && cargo test)
+                  (cd ../crates/application && cargo test)
+                  (cd ../crates/infrastructure/nats && cargo test)
+                  cd ../crates/infrastructure/docker && cargo test
 
             - uses: docker/setup-buildx-action@v4
 
@@ -141,8 +151,8 @@ jobs:
 
             - name: Sandbox and NATS integration tests (gVisor)
               run: |
-                  (cd crates/infrastructure/docker && cargo test --test runs -- --ignored)
-                  cd runner && cargo test --test worker -- --ignored
+                  (cd ../crates/infrastructure/docker && cargo test --test sandbox -- --ignored)
+                  cargo test --test worker -- --ignored
               env:
                   RUNNER_RUNTIME: runsc
 

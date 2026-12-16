@@ -1,6 +1,6 @@
-//! The runner end to end through NATS. Needs Docker, the sandbox image and a JetStream-enabled NATS
+//! The runner's job consumer end to end through NATS. Needs Docker, the sandbox image and a JetStream-enabled NATS
 //! at NATS_URL (default nats://127.0.0.1:4222; `docker compose up -d nats`), then
-//! `cargo test --test worker -- --ignored`.
+//! `cargo test --features runner --test worker -- --ignored`.
 
 mod support;
 
@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use async_nats::jetstream;
 use codebox_domain::{Channel, Mode, RunEvent, RunId, RunRequest, Stage};
-use codebox_nats::setup::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
-use codebox_runner::worker::Worker;
+use codebox_nats::worker::Worker;
+use codebox_nats::{JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
 use futures::StreamExt;
 use support::{files, sandbox};
 use tokio::sync::oneshot;

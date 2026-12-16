@@ -1,9 +1,11 @@
-//! The runner's composition root: reads its settings, picks the adapters (Docker sandboxes, NATS) and starts the
-//! worker.
+//! Runs Codebox jobs: pulls them from NATS JetStream, executes them in gVisor sandbox containers, and
+//! streams their events back (docs/architecture.md, *Run pipeline*). Configuration and wiring only: the
+//! work is the execute-run use case's, on the infrastructure's NATS and Docker adapters.
 
-use codebox_docker::DockerSandbox;
-use codebox_docker::setup::{ALLOW_INSECURE_RUNTIME, GVISOR_RUNTIME, ensure_isolated_runtime};
-use codebox_runner::worker::Worker;
+use codebox_docker::{
+    ALLOW_INSECURE_RUNTIME, DockerSandbox, GVISOR_RUNTIME, ensure_isolated_runtime,
+};
+use codebox_nats::worker::Worker;
 use futures::FutureExt;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
