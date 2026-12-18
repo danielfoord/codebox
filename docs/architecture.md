@@ -92,7 +92,7 @@ sequenceDiagram
     R->>C: docker exec: run / test
     C-->>R: program output
     R->>N: events: stage = running, output (stdout chunks)
-    R->>N: event: exited {code, duration_ms, timed_out, truncated}
+    R->>N: event: exited {code, duration_ms, timed_out, out_of_memory, truncated}
     R->>N: ack job
     R->>C: docker rm -f
     N-->>W: remaining events
@@ -125,6 +125,8 @@ stateDiagram-v2
     running --> exited: process ends
     building --> timed_out: 45 s
     running --> timed_out: 10 s
+    building --> out_of_memory: 1 GiB
+    running --> out_of_memory: 1 GiB
     building --> cancelled: Stop
     running --> cancelled: Stop
     building --> failed: runner or docker error
@@ -132,11 +134,12 @@ stateDiagram-v2
     expired --> [*]
     exited --> [*]
     timed_out --> [*]
+    out_of_memory --> [*]
     cancelled --> [*]
     failed --> [*]
 ```
 
-`timed_out` and `cancelled` are reported as `exited` events with a flag set; `failed` means the platform broke, not the user's code. A job whose runner dies mid-run is redelivered once; output from the lost attempt may appear before the retry's.
+`timed_out`, `out_of_memory` and `cancelled` are reported as `exited` events with a flag set, and no exit code; `failed` means the platform broke, not the user's code. A job whose runner dies mid-run is redelivered once; output from the lost attempt may appear before the retry's.
 
 ### NATS layout
 
@@ -165,7 +168,7 @@ Defined once in `crates/domain` and used by both web and runner: the run request
 { "type": "output", "stream": "stderr", "data": "   Compiling playground…\n" }
 { "type": "formatted", "files": [{ "path": "src/main.rs", "content": "fn main() {}\n" }] }  // format mode: files rustfmt changed
 { "type": "exited", "stage": "running", "code": 0, "duration_ms": 412,
-  "timed_out": false, "cancelled": false, "truncated": false }
+  "timed_out": false, "cancelled": false, "out_of_memory": false, "truncated": false }
 { "type": "failed", "reason": "sandbox_start" }
 // reason: sandbox_start | sandbox_crashed | unpack | format_unreadable | queue_full
 //       | queue_unavailable | no_report | invalid_job
@@ -243,7 +246,8 @@ Catalogued like run failures (`AnalyzerFailure`, worded by `analyzerMessages`). 
 - **Image** (`sandbox/`): Rust plus the allowlisted crates in `sandbox/Cargo.toml`, pre-compiled for `dev` and `test`, running as the unprivileged `sandbox` user.
   - **The image owns the manifest.** A user's `Cargo.toml` is only checked against the allowlist, which `codebox-domain` embeds from `sandbox/Cargo.toml`, so the two can't drift apart. Builds use the image's manifest and lockfile, so they always hit the warm `target/`.
   - **Files are extracted with fresh mtimes** (`tar -m`). Cargo decides what to rebuild by mtime, so archived timestamps older than the pre-built `target/` would make it run the image's placeholder binary.
-- **Container limits**: `--runtime runsc --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --memory-swap 1g --cpus 1 --ulimit fsize=100MiB --ulimit nofile=1024 --ulimit nproc=256`. Nothing is bind-mounted: source goes in as a tar stream on stdin, so the runner can itself run in a container against the host daemon.
+- **Container limits**: `--runtime runsc --network none --cap-drop ALL --security-opt no-new-privileges --memory 1g --memory-swap 1g --cpus 1 --ulimit fsize=100MiB --ulimit nofile=1024 --ulimit nproc=256`. Nothing is bind-mounted: source goes in as a tar stream on stdin, so the runner can itself run in a container against the host daemon. Containers aren't started with `--rm`: one that dies stays until the runner removes it, so the runner can still ask Docker why. The sandbox suite (`crates/infrastructure/docker/tests/sandbox.rs`, run under `runsc` in CI) checks each limit, and that a job sees only the image's environment and its own processes, as a user with no capabilities.
+- **Memory limit**: past 1 GiB the run ends as `out_of_memory`, which the runner reads from Docker (`State.OOMKilled`). Under `runc` the kernel kills the program and the container lives on; under `runsc` the limit applies to gVisor's own host process, so the whole sandbox is killed, and its `docker exec` reports gVisor's lost connection on stderr. Either way the next job gets a new container.
 - **Process limit**: gVisor applies cgroup limits (memory, CPU, pids) to its own host process, not to the tasks inside the sandbox, so `--pids-limit` doesn't stop a fork bomb there. gVisor's kernel does enforce `RLIMIT_NPROC`, and per sandbox, so under `runsc` the runner sets `--ulimit nproc=256`. Under `runc` (local dev) it sets `--pids-limit 256` instead, because `RLIMIT_NPROC` counts a user's processes across the whole host.
 - **Time limits**: build 45 s, run 10 s, enforced per stage by the runner, which kills the container when a limit is hit.
 - **Containers end with their runner.** Every container carries the label `codebox.runner=<RUNNER_NAME>`. After its jobs drain on shutdown, the runner removes all of its own and waits for docker to finish: dropping a container only starts a `docker rm`, which dies with the runner's process. On startup it removes any its name left behind (a kill, an OOM, a reboot). Runners sharing a Docker daemon need different names.

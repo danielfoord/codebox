@@ -1,6 +1,7 @@
 //! The runner's job consumer end to end through NATS. Needs Docker, the sandbox image and a JetStream-enabled NATS
 //! at NATS_URL (default nats://127.0.0.1:4222; `docker compose up -d nats`), then
-//! `cargo test --features runner --test worker -- --ignored`.
+//! `cargo test --test worker -- --ignored`. Stop any other runner on the same NATS first
+//! (`docker compose stop runner`): it shares the `runners` work queue, and would take the tests' jobs.
 
 mod support;
 

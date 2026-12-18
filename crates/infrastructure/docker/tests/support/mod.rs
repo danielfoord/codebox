@@ -51,6 +51,7 @@ pub struct Exit {
     pub code: Option<i32>,
     pub timed_out: bool,
     pub cancelled: bool,
+    pub out_of_memory: bool,
     pub truncated: bool,
     pub duration_ms: u64,
 }
@@ -110,12 +111,14 @@ impl Run {
                 duration_ms,
                 timed_out,
                 cancelled,
+                out_of_memory,
                 truncated,
             }) => Exit {
                 stage: *stage,
                 code: *code,
                 timed_out: *timed_out,
                 cancelled: *cancelled,
+                out_of_memory: *out_of_memory,
                 truncated: *truncated,
                 duration_ms: *duration_ms,
             },

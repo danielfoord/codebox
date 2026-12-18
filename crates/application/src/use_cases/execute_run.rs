@@ -93,6 +93,8 @@ enum StageEnd {
     Exited(Option<i32>),
     TimedOut,
     Cancelled,
+    /// Killed for going past the job's memory limit.
+    OutOfMemory,
 }
 
 impl StageEnd {
@@ -263,7 +265,12 @@ impl<S: Sandbox, C: Future<Output = ()>> Job<'_, S, C> {
         }
         self.stdout = stdout.await.unwrap_or(self.stdout);
         self.stderr = stderr.await.unwrap_or(self.stderr);
-        Ok(end)
+        match end {
+            StageEnd::Exited(code) if code != Some(0) && self.container.out_of_memory().await => {
+                Ok(StageEnd::OutOfMemory)
+            }
+            end => Ok(end),
+        }
     }
 
     fn exited(&self, stage: Stage, end: StageEnd, started: Instant) -> RunEvent {
@@ -271,11 +278,12 @@ impl<S: Sandbox, C: Future<Output = ()>> Job<'_, S, C> {
             stage,
             code: match end {
                 StageEnd::Exited(code) => code,
-                StageEnd::TimedOut | StageEnd::Cancelled => None,
+                StageEnd::TimedOut | StageEnd::Cancelled | StageEnd::OutOfMemory => None,
             },
             duration_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
             timed_out: matches!(end, StageEnd::TimedOut),
             cancelled: matches!(end, StageEnd::Cancelled),
+            out_of_memory: matches!(end, StageEnd::OutOfMemory),
             truncated: self.stdout.truncated || self.stderr.truncated,
         }
     }

@@ -1,12 +1,14 @@
 import type { Failure, RunState } from './run.svelte';
 
 /**
- * The sandbox's limits, as crates/domain's `run::limits` (`BUILD`, `RUN`, `FORMAT`, `OUTPUT_BYTES`) sets them.
+ * The sandbox's limits, as crates/domain's `run::limits` (`BUILD`, `RUN`, `FORMAT`, `OUTPUT_BYTES`, `MEMORY_BYTES`)
+ * sets them.
  */
 export const BUILD_LIMIT_SECONDS = 45;
 export const RUN_LIMIT_SECONDS = 10;
 export const FORMAT_LIMIT_SECONDS = 10;
 export const OUTPUT_LIMIT_KIB = 64;
+export const MEMORY_LIMIT_GIB = 1;
 
 /**
  * What the output panel says when a run couldn't start, couldn't finish, or lost its connection: the States
@@ -21,7 +23,7 @@ export interface Card {
     detail?: { lead: string; rest: string };
 }
 
-const LIMITS = `Builds get ${BUILD_LIMIT_SECONDS} seconds and programs ${RUN_LIMIT_SECONDS}, then the sandbox is stopped. Output is capped at ${OUTPUT_LIMIT_KIB} KiB per stream.`;
+const LIMITS = `Builds get ${BUILD_LIMIT_SECONDS} seconds and programs ${RUN_LIMIT_SECONDS}, with ${MEMORY_LIMIT_GIB} GiB of memory, then the sandbox is stopped. Output is capped at ${OUTPUT_LIMIT_KIB} KiB per stream.`;
 
 /** Every failure's card. A `Record`, so a new reason can't ship without one. Refusals are worded separately. */
 const cards: Record<Exclude<Failure['reason'], 'refused'>, Card> = {
@@ -112,7 +114,16 @@ export function explain(state: RunState): Card | null {
     if (state.exit?.timed_out) {
         return { title: timeLimit(state), body: LIMITS, retry: false };
     }
+    if (state.exit?.out_of_memory) {
+        return { title: memoryLimit(state), body: LIMITS, retry: false };
+    }
     return null;
+}
+
+function memoryLimit(state: RunState): string {
+    const memory = `${MEMORY_LIMIT_GIB} GiB of memory`;
+    if (state.exit?.stage === 'building') return `Builds get ${memory}`;
+    return state.mode === 'test' ? `Tests get ${memory}` : `Programs get ${memory}`;
 }
 
 function timeLimit(state: RunState): string {

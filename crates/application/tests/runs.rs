@@ -80,6 +80,7 @@ fn exited() -> RunEvent {
         duration_ms: 1,
         timed_out: false,
         cancelled: false,
+        out_of_memory: false,
         truncated: false,
     }
 }

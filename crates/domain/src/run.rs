@@ -32,6 +32,10 @@ pub mod limits {
     pub const FORMAT: Duration = Duration::from_secs(10);
     /// Bytes of output kept per stream for a whole run; the rest is dropped and the run marked truncated.
     pub const OUTPUT_BYTES: usize = 64 * 1024;
+    /// A job's memory, swap included. Past it the run ends, marked out of memory.
+    pub const MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+    /// The largest file a job can write. Past it, the write kills the program (`SIGXFSZ`).
+    pub const FILE_BYTES: u64 = 100 * 1024 * 1024;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,11 +97,13 @@ pub enum RunEvent {
     Exited {
         /// The stage that ended the run.
         stage: Stage,
-        /// None when the process was killed (timeout, cancel).
+        /// None when the process was killed (timeout, cancel, out of memory).
         code: Option<i32>,
         duration_ms: u64,
         timed_out: bool,
         cancelled: bool,
+        /// The job went past its memory limit (`limits::MEMORY_BYTES`).
+        out_of_memory: bool,
         truncated: bool,
     },
     Failed {
@@ -195,10 +201,11 @@ mod tests {
                     duration_ms: 412,
                     timed_out: false,
                     cancelled: false,
+                    out_of_memory: false,
                     truncated: false,
                 },
                 json!({ "type": "exited", "stage": "running", "code": 0, "duration_ms": 412,
-                        "timed_out": false, "cancelled": false, "truncated": false }),
+                        "timed_out": false, "cancelled": false, "out_of_memory": false, "truncated": false }),
             ),
             (
                 RunEvent::Failed {

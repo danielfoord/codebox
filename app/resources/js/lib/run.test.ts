@@ -9,6 +9,7 @@ const exited = (overrides: Partial<Extract<RunEvent, { type: 'exited' }>> = {}):
     duration_ms: 412,
     timed_out: false,
     cancelled: false,
+    out_of_memory: false,
     truncated: false,
     ...overrides,
 });
@@ -71,6 +72,9 @@ group('describe', () => {
         expect(describe(play([exited({ code: null, timed_out: true, duration_ms: 10_200 })]))).toBe(
             'Timed out running after 10.2s',
         );
+        expect(describe(play([exited({ code: null, out_of_memory: true, duration_ms: 2_300 })]))).toBe(
+            'Out of memory running after 2.3s',
+        );
         expect(describe(play([exited({ code: null, cancelled: true, duration_ms: 1_500 })]))).toBe(
             'Stopped after 1.5s',
         );
@@ -118,6 +122,7 @@ group('tone', () => {
         expect(tone(play([exited()]))).toBe('success');
         expect(tone(play([exited({ stage: 'building', code: 101 })]))).toBe('danger');
         expect(tone(play([exited({ code: null, timed_out: true })]))).toBe('danger');
+        expect(tone(play([exited({ code: null, out_of_memory: true })]))).toBe('danger');
         expect(tone(play([exited({ code: null, cancelled: true })]))).toBe('neutral');
         // A busy queue isn't an error.
         expect(tone(play([{ type: 'failed', reason: 'queue_full' }]))).toBe('progress');

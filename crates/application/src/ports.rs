@@ -226,6 +226,10 @@ pub trait Container: Send + Sync {
 
     /// Kills everything running in the container now.
     fn kill(&self) -> impl Future<Output = ()> + Send;
+
+    /// Whether going past its memory limit has killed anything in the container. Under gVisor the limit
+    /// applies to the whole sandbox, so this can be the container itself.
+    fn out_of_memory(&self) -> impl Future<Output = bool> + Send;
 }
 
 /// A step running in a container.

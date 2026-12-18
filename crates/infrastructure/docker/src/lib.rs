@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use codebox_application::ports::{self, PortError, Step};
+use codebox_domain::run::limits::{FILE_BYTES, MEMORY_BYTES};
 use codebox_domain::{Channel, Project};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::time::Instant;
@@ -70,7 +71,6 @@ const REMOVE_DEADLINE: Duration = Duration::from_secs(20);
 const REMOVE_RETRY: Duration = Duration::from_millis(250);
 
 const JOB_CONTAINER_PREFIX: &str = "codebox-job";
-const JOB_MEMORY: &str = "1g";
 
 #[derive(Debug, Clone)]
 pub struct DockerSandbox {
@@ -106,20 +106,18 @@ impl DockerSandbox {
         };
         let mut command = Command::new("docker");
         command
-            .args(["run", "--detach", "--rm", "--name", &container.name])
+            // No --rm: a container that dies (under gVisor, going past its memory limit) stays until it's
+            // dropped, so `out_of_memory` can still inspect it.
+            .args(["run", "--detach", "--name", &container.name])
             .args(["--label", &format!("{OWNER_LABEL}={}", self.owner)])
             .args(["--runtime", &self.runtime])
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
-            .args([
-                "--memory",
-                JOB_MEMORY,
-                "--memory-swap",
-                JOB_MEMORY,
-                "--cpus",
-                "1",
-            ])
-            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
+            .args(["--memory", &MEMORY_BYTES.to_string()])
+            .args(["--memory-swap", &MEMORY_BYTES.to_string()])
+            .args(["--cpus", "1"])
+            .args(["--ulimit", &format!("fsize={FILE_BYTES}")])
+            .args(["--ulimit", "nofile=1024"])
             .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
         if self.runtime == GVISOR_RUNTIME {
             // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
@@ -239,6 +237,14 @@ impl ports::Container for Container {
             .stderr(Stdio::null())
             .status()
             .await;
+    }
+
+    /// Docker marks the container when its memory cgroup kills anything in it, whether a process inside
+    /// (runc) or the sandbox itself (gVisor).
+    async fn out_of_memory(&self) -> bool {
+        docker(&["inspect", "--format", "{{.State.OOMKilled}}", &self.name])
+            .await
+            .is_ok_and(|state| state.trim() == "true")
     }
 }
 

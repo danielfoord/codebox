@@ -13,6 +13,8 @@ export interface Exited {
     duration_ms: number;
     timed_out: boolean;
     cancelled: boolean;
+    /** Went past the memory limit: the run was stopped, with no exit code. */
+    out_of_memory: boolean;
     truncated: boolean;
 }
 
@@ -158,6 +160,8 @@ export function describe(state: RunState): string {
             if (exit.cancelled) return `Stopped after ${seconds}`;
             if (exit.timed_out)
                 return `Timed out ${exit.stage === 'building' ? 'building' : 'running'} after ${seconds}`;
+            if (exit.out_of_memory)
+                return `Out of memory ${exit.stage === 'building' ? 'building' : 'running'} after ${seconds}`;
             if (state.mode === 'clippy') {
                 if (exit.code !== 0) return `Clippy found errors in ${seconds}`;
                 const warnings = clippyWarnings(state);
@@ -186,7 +190,7 @@ export function tone(state: RunState): Tone {
     // A busy queue isn't an error: nothing went wrong, and trying again soon works.
     if (!exit) return state.failure?.reason === 'queue_full' ? 'progress' : 'danger';
     if (exit.cancelled) return 'neutral';
-    if (exit.timed_out || exit.code !== 0) return 'danger';
+    if (exit.timed_out || exit.out_of_memory || exit.code !== 0) return 'danger';
     return state.mode === 'clippy' && clippyWarnings(state) > 0 ? 'warning' : 'success';
 }
 
