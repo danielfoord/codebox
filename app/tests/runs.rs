@@ -89,6 +89,7 @@ fn finished_run() -> Vec<RunEvent> {
             duration_ms: 300,
             timed_out: false,
             cancelled: false,
+            out_of_memory: false,
             truncated: false,
         },
     ]

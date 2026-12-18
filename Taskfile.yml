@@ -110,6 +110,9 @@ tasks:
       - cd runner && cargo fmt --check
       - cd runner && cargo clippy --all-targets -- -D warnings
       - cd runner && cargo test
+      # The worker tests share the `runners` work queue: a compose runner left up (by `task e2e` or `task dev`)
+      # would take their jobs.
+      - docker compose stop runner
       - cd runner && cargo test --test worker -- --ignored
 
   # rust-analyzer for the browser, natively and for wasm, with the tests over the built packs.

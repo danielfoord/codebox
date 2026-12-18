@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use codebox_application::ports::Sandbox as _;
 use codebox_application::use_cases::execute_run::run_job;
-use codebox_docker::{JOB_FILE_BYTES, JOB_MEMORY_BYTES};
-use codebox_domain::run::limits::{OUTPUT_BYTES as OUTPUT_LIMIT, RUN as RUN_LIMIT};
+use codebox_domain::run::limits::{
+    FILE_BYTES, MEMORY_BYTES, OUTPUT_BYTES as OUTPUT_LIMIT, RUN as RUN_LIMIT,
+};
 use codebox_domain::{Channel, Mode, Project, RunEvent, Stage};
 use support::{Run, containers, files, sandbox};
 use tokio::sync::mpsc;
@@ -273,25 +274,21 @@ async fn cannot_write_outside_its_workspace() {
 
 /// A process killed by a signal exits, as seen through `docker exec`, with 128 plus the signal's number.
 const KILLED_BY: i32 = 128;
-const SIGKILL: i32 = 9;
 const SIGXFSZ: i32 = 25;
 const MIB: u64 = 1024 * 1024;
 
 #[tokio::test]
 #[ignore = "needs Docker and the sandbox image"]
-async fn kills_programs_that_use_too_much_memory() {
+async fn ends_programs_that_use_too_much_memory_as_out_of_memory() {
     let main = format!(
         "fn main() {{\n    let mut held = Vec::new();\n    for _ in 0..{} {{\n        held.push(vec![1u8; {MIB}]);\n    }}\n    println!(\"survived\");\n}}\n",
-        2 * JOB_MEMORY_BYTES / MIB
+        2 * MEMORY_BYTES / MIB
     );
     let run = run_main(&main).await;
     assert!(!run.stdout().contains("survived"), "{}", run.stdout());
-    assert_eq!(
-        run.exit().code,
-        Some(KILLED_BY + SIGKILL),
-        "{}",
-        run.stderr()
-    );
+    let exit = run.exit();
+    assert!(exit.out_of_memory, "code {:?}: {}", exit.code, run.stderr());
+    assert_eq!((exit.stage, exit.code), (Stage::Running, None));
     // The runner, and the next job, are unharmed.
     assert_eq!(
         run_main("fn main() { print!(\"after\") }").await.stdout(),
@@ -304,7 +301,7 @@ async fn kills_programs_that_use_too_much_memory() {
 async fn limits_the_size_of_files_it_writes() {
     let main = format!(
         "use std::io::Write;\nfn main() {{\n    let mut file = std::fs::File::create(\"big\").unwrap();\n    let chunk = vec![0u8; {MIB}];\n    for _ in 0..{} {{\n        file.write_all(&chunk).unwrap();\n    }}\n    println!(\"wrote it all\");\n}}\n",
-        2 * JOB_FILE_BYTES / MIB
+        2 * FILE_BYTES / MIB
     );
     let run = run_main(&main).await;
     assert!(!run.stdout().contains("wrote it all"), "{}", run.stdout());

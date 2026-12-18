@@ -24,6 +24,7 @@ it('shows a finished run’s output and status, and clears it', async () => {
             duration_ms: 500,
             timed_out: false,
             cancelled: false,
+            out_of_memory: false,
             truncated: false,
         },
     };
