@@ -1,12 +1,14 @@
-//! Runs (the execute-run use case) on the Docker sandbox, against the real sandbox image. Needs Docker and the image (`task sandbox:build`), then
-//! `cargo test --features runner --test sandbox -- --ignored`.
+//! Runs (the execute-run use case) on the Docker sandbox, against the real sandbox image. Needs Docker and the image
+//! (`task sandbox:build`), then `cargo test --test sandbox -- --ignored`.
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use codebox_application::ports::Sandbox as _;
 use codebox_application::use_cases::execute_run::run_job;
+use codebox_docker::{JOB_FILE_BYTES, JOB_MEMORY_BYTES};
 use codebox_domain::run::limits::{OUTPUT_BYTES as OUTPUT_LIMIT, RUN as RUN_LIMIT};
 use codebox_domain::{Channel, Mode, Project, RunEvent, Stage};
 use support::{Run, containers, files, sandbox};
@@ -267,6 +269,117 @@ async fn cannot_write_outside_its_workspace() {
         "{}",
         run.stderr()
     );
+}
+
+/// A process killed by a signal exits, as seen through `docker exec`, with 128 plus the signal's number.
+const KILLED_BY: i32 = 128;
+const SIGKILL: i32 = 9;
+const SIGXFSZ: i32 = 25;
+const MIB: u64 = 1024 * 1024;
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn kills_programs_that_use_too_much_memory() {
+    let main = format!(
+        "fn main() {{\n    let mut held = Vec::new();\n    for _ in 0..{} {{\n        held.push(vec![1u8; {MIB}]);\n    }}\n    println!(\"survived\");\n}}\n",
+        2 * JOB_MEMORY_BYTES / MIB
+    );
+    let run = run_main(&main).await;
+    assert!(!run.stdout().contains("survived"), "{}", run.stdout());
+    assert_eq!(
+        run.exit().code,
+        Some(KILLED_BY + SIGKILL),
+        "{}",
+        run.stderr()
+    );
+    // The runner, and the next job, are unharmed.
+    assert_eq!(
+        run_main("fn main() { print!(\"after\") }").await.stdout(),
+        "after"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn limits_the_size_of_files_it_writes() {
+    let main = format!(
+        "use std::io::Write;\nfn main() {{\n    let mut file = std::fs::File::create(\"big\").unwrap();\n    let chunk = vec![0u8; {MIB}];\n    for _ in 0..{} {{\n        file.write_all(&chunk).unwrap();\n    }}\n    println!(\"wrote it all\");\n}}\n",
+        2 * JOB_FILE_BYTES / MIB
+    );
+    let run = run_main(&main).await;
+    assert!(!run.stdout().contains("wrote it all"), "{}", run.stdout());
+    assert_eq!(
+        run.exit().code,
+        Some(KILLED_BY + SIGXFSZ),
+        "{}",
+        run.stderr()
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn sees_only_the_images_environment() {
+    let run =
+        run_main("fn main() { for (name, _) in std::env::vars() { println!(\"{name}\"); } }").await;
+    let stdout = run.stdout();
+    let names: BTreeSet<&str> = stdout.lines().collect();
+    // The image's own variables and Docker's, and the channel the runner passes: nothing of the host's or the
+    // runner's. A new one must be added here on purpose.
+    let allowed = BTreeSet::from([
+        "CARGO_HOME",
+        "CARGO_INCREMENTAL",
+        "CARGO_TERM_COLOR",
+        "HOME",
+        "HOSTNAME",
+        "NIGHTLY_TOOLCHAIN",
+        "PATH",
+        "PWD",
+        "RUSTUP_HOME",
+        "RUST_VERSION",
+        "SANDBOX_CHANNEL",
+    ]);
+    let unexpected: Vec<_> = names.difference(&allowed).collect();
+    assert!(
+        unexpected.is_empty(),
+        "unexpected variables: {unexpected:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn sees_only_its_own_processes() {
+    let main = "fn main() {\n    for entry in std::fs::read_dir(\"/proc\").unwrap().flatten() {\n        let pid = entry.file_name().into_string().unwrap();\n        if pid.parse::<u32>().is_ok() {\n            let cmdline = std::fs::read(format!(\"/proc/{pid}/cmdline\")).unwrap_or_default();\n            println!(\"{pid} {}\", String::from_utf8_lossy(&cmdline).replace('\\0', \" \").trim());\n        }\n    }\n}\n";
+    let run = run_main(main).await;
+    let stdout = run.stdout();
+    let processes: Vec<&str> = stdout.lines().collect();
+    // The container's idle process, and the program itself.
+    assert!(processes.contains(&"1 sleep 120"), "{processes:?}");
+    assert_eq!(processes.len(), 2, "{processes:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox image"]
+async fn runs_unprivileged() {
+    let run = run_main(
+        "fn main() { print!(\"{}\", std::fs::read_to_string(\"/proc/self/status\").unwrap()) }",
+    )
+    .await;
+    let status = run.stdout();
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}:")))
+            .map(str::trim)
+            .unwrap_or_else(|| panic!("no {name} in {status}"))
+            .to_owned()
+    };
+    // Real, effective, saved and filesystem ids: the image's `sandbox` user, never root.
+    assert!(
+        field("Uid").split_whitespace().all(|id| id != "0"),
+        "{status}"
+    );
+    assert_eq!(u64::from_str_radix(&field("CapEff"), 16), Ok(0), "{status}");
+    assert_eq!(u64::from_str_radix(&field("CapPrm"), 16), Ok(0), "{status}");
 }
 
 #[tokio::test]

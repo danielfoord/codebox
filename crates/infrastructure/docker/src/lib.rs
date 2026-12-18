@@ -70,7 +70,10 @@ const REMOVE_DEADLINE: Duration = Duration::from_secs(20);
 const REMOVE_RETRY: Duration = Duration::from_millis(250);
 
 const JOB_CONTAINER_PREFIX: &str = "codebox-job";
-const JOB_MEMORY: &str = "1g";
+/// A job's memory, swap included: past it, the kernel kills the job's programs.
+pub const JOB_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+/// The largest file a job can write (`RLIMIT_FSIZE`): past it, the write raises `SIGXFSZ`.
+pub const JOB_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct DockerSandbox {
@@ -111,15 +114,11 @@ impl DockerSandbox {
             .args(["--runtime", &self.runtime])
             .args(["--network", "none"])
             .args(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
-            .args([
-                "--memory",
-                JOB_MEMORY,
-                "--memory-swap",
-                JOB_MEMORY,
-                "--cpus",
-                "1",
-            ])
-            .args(["--ulimit", "fsize=104857600", "--ulimit", "nofile=1024"])
+            .args(["--memory", &JOB_MEMORY_BYTES.to_string()])
+            .args(["--memory-swap", &JOB_MEMORY_BYTES.to_string()])
+            .args(["--cpus", "1"])
+            .args(["--ulimit", &format!("fsize={JOB_FILE_BYTES}")])
+            .args(["--ulimit", "nofile=1024"])
             .args(["--env", &format!("SANDBOX_CHANNEL={}", channel.as_arg())]);
         if self.runtime == GVISOR_RUNTIME {
             // gVisor applies cgroup limits to its own host process, not to the tasks inside the sandbox,
