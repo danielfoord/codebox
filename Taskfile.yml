@@ -171,13 +171,13 @@ tasks:
       - cd crates/analyzer && cargo fmt
 
   infra:up:
-    desc: Start local infrastructure (Postgres, NATS) in Docker
+    desc: Start local infrastructure (Postgres, NATS, Jaeger) in Docker
     aliases: [db:up]
     preconditions:
       - sh: docker info >/dev/null 2>&1
         msg: Docker isn't running. Start Docker Desktop and try again.
     cmds:
-      - docker compose up -d --wait db nats
+      - docker compose up -d --wait db nats jaeger
 
   db:down:
     desc: Stop local infrastructure (data is kept)

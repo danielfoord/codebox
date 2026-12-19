@@ -237,7 +237,7 @@ jobs:
 
     e2e:
         name: End-to-end
-        # The whole stack, as `task e2e` runs it: Postgres, NATS and the runner in Docker (the runner under runc:
+        # The whole stack, as `task e2e` runs it: Postgres, NATS, Jaeger and the runner in Docker (the runner under runc:
         # the Runner job covers gVisor), the app from `cargo run`, and Playwright driving the runner's Google Chrome.
         needs: analyzer
         runs-on: ubuntu-latest
@@ -279,9 +279,9 @@ jobs:
                   cache-from: type=gha,scope=runner
                   cache-to: type=gha,scope=runner,mode=max
 
-            - name: Start Postgres, NATS and the runner
+            - name: Start Postgres, NATS, Jaeger and the runner
               working-directory: .
-              run: docker compose up -d --no-build --wait db nats runner
+              run: docker compose up -d --no-build --wait db nats jaeger runner
 
             - uses: Swatinem/rust-cache@v2
               with:

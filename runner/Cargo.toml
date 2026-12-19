@@ -12,6 +12,11 @@ futures = "0.3.34"
 tokio = { version = "1.54.2", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# The versions laravel-rust 0.3 uses (web's exporter), and the same HTTP transport.
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
 
 [dev-dependencies]
 async-nats = "0.53.0"

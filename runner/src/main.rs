@@ -8,18 +8,15 @@ use codebox_docker::{
 use codebox_nats::worker::Worker;
 use futures::FutureExt;
 use tokio::signal::unix::{SignalKind, signal};
-use tracing_subscriber::EnvFilter;
+
+mod telemetry;
 
 /// Written once the runner is connected and consuming; the container healthcheck looks for it.
 const READY_FILE: &str = "/tmp/runner-ready";
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
+    let traces = telemetry::init();
 
     let sandbox = DockerSandbox {
         image: env("SANDBOX_IMAGE", "codebox-sandbox:dev"),
@@ -63,6 +60,11 @@ async fn main() {
     // Jobs have drained; anything left goes before the process does.
     remove_containers(&sandbox, "still running at shutdown").await;
     tracing::info!("stopped");
+    if let Some(traces) = traces
+        && let Err(error) = traces.shutdown()
+    {
+        tracing::warn!(%error, "sending the last traces failed");
+    }
 }
 
 async fn remove_containers(sandbox: &DockerSandbox, which: &str) {

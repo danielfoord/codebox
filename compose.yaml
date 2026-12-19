@@ -33,6 +33,14 @@ services:
       timeout: 3s
       retries: 30
 
+  # Traces from web and the runner (docs/architecture.md, *Observability*). All-in-one, kept in memory: a restart
+  # clears them.
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    ports:
+      - 127.0.0.1:16686:16686 # UI
+      - 127.0.0.1:4318:4318 # OTLP/HTTP, for the app running natively
+
   runner:
     build:
       context: .
@@ -47,10 +55,14 @@ services:
       SANDBOX_IMAGE: codebox-sandbox:dev
       # Labels its containers, so a restarted runner removes what the last one left. Unique per Docker daemon.
       RUNNER_NAME: dev-runner
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: codebox-runner
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       nats: { condition: service_healthy }
+      # Started is enough: spans wait in the exporter's batch, and the image has no shell for a healthcheck.
+      jaeger: { condition: service_started }
     # On SIGTERM the runner stops pulling and lets jobs in progress finish (at most ~60 s).
     stop_grace_period: 75s
 

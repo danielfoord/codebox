@@ -13,9 +13,10 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use tokio::sync::Semaphore;
 use tracing::Instrument;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::runs::Runs;
-use super::{JOB_ACK_WAIT, JOBS_STREAM, cancel_subject, runners_consumer};
+use super::{JOB_ACK_WAIT, JOBS_STREAM, cancel_subject, runners_consumer, trace_context};
 
 /// Pulls jobs from the shared `runners` consumer, at most `concurrency` at a time, and runs each to completion.
 pub struct Worker<S> {
@@ -133,6 +134,9 @@ impl<S: Sandbox + 'static> JobContext<S> {
         };
         let span =
             tracing::info_span!("job", run = %job.run_id, mode = ?job.mode, channel = ?job.channel);
+        if let Err(error) = span.set_parent(trace_context::extract(message.headers.as_ref())) {
+            tracing::warn!(?error, "continuing the run's trace failed");
+        }
         async move {
             tracing::info!("started");
             let cancel = self.cancel_signal(&job.run_id).await;

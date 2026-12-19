@@ -2,6 +2,7 @@
 //! ([`runs::Runs`]), and the runner's job consumer ([`worker::Worker`]).
 
 pub mod runs;
+pub mod trace_context;
 pub mod worker;
 
 use std::time::Duration;
