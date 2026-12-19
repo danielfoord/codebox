@@ -364,6 +364,23 @@ compose.yaml (local infra), Taskfile.yml, mprocs.yaml, devbox.json, rust-toolcha
 - **NATS**: `nats:2.15.3-alpine`, client `async-nats` 0.53.
 - **TypeScript 7.1 (RC)**: svelte-check's TS 7 support needs content mappers, which arrived in 7.1. A root `"typescript": "$typescript"` npm override is needed because prerelease versions don't match `^7.1.0` peer ranges. The mapper is configured in `tsconfig.svelte.json` because vp's type-aware lint rejects mappers without `--runExternalCode`. Drop the override once 7.1 is stable.
 
+## Observability
+
+Traces go over OTLP/HTTP to Jaeger. In development, `compose.yaml` runs it as one all-in-one container with in-memory storage: a restart clears it. The UI is at http://localhost:16686. Production gets the same once the deploy lands.
+
+```mermaid
+flowchart LR
+    web["web: POST /runs span<br/>(+ DB, cache spans)"] -- "traceparent in the<br/>runs.jobs message headers" --> job["runner: job span"]
+    job --> stages["stage spans:<br/>extract, build, run…"]
+    web -. OTLP/HTTP .-> jaeger[("Jaeger")]
+    job -. OTLP/HTTP .-> jaeger
+```
+
+- **web** uses Laravel for Rust's `opentelemetry` feature. Every request, query and cache operation is a span, and the exporter is configured by `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` (`codebox-web`) in `app/.env`.
+- **runner** sets up the same exporter itself (`runner/src/telemetry.rs`), named `codebox-runner`. With no endpoint set it only logs.
+- **One trace per run.** `Runs::enqueue` writes the W3C trace context (`traceparent`, `tracestate`) into the job message's headers, and the worker makes it the parent of the `job` span (`crates/infrastructure/nats/src/trace_context.rs`). A run's trace therefore runs from the browser's request to each sandbox stage. Each `stage` span records its step and how it ended (`exited` with its code, `timed_out`, `cancelled` or `out_of_memory`).
+- **Logs** are still written to stderr. A log line inside a span is also exported as an event of that span, so Jaeger shows a job's "started" and "finished" lines in place. Laravel exports only its own whitelisted fields, and leaves libraries' lines, such as SQLx's statements, out of the export.
+
 ## Local development
 
 One command: `devbox shell` then `task dev`.
@@ -371,7 +388,7 @@ One command: `devbox shell` then `task dev`.
 ```mermaid
 flowchart TD
     dev["task dev"] --> setup["setup if missing:<br/>Laravel CLI, app/.env + key,<br/>npm deps, sandbox image"]
-    setup --> infra["docker compose up --wait:<br/>Postgres, NATS"]
+    setup --> infra["docker compose up --wait:<br/>Postgres, NATS, Jaeger"]
     infra --> migrate["laravel migrate"]
     migrate --> runner["docker compose up --build runner"]
     runner --> mprocs["mprocs"]

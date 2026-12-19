@@ -13,6 +13,8 @@ use codebox_domain::{
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
+use tracing::Instrument;
+use tracing::field::Empty;
 
 use crate::output::{Budget, pump};
 use crate::ports::{Container, RunEvents, Sandbox, Step, StepProcess};
@@ -100,6 +102,16 @@ enum StageEnd {
 impl StageEnd {
     fn succeeded(&self) -> bool {
         matches!(self, StageEnd::Exited(Some(0)))
+    }
+
+    /// How the stage ended, as its span records it.
+    fn name(&self) -> &'static str {
+        match self {
+            StageEnd::Exited(_) => "exited",
+            StageEnd::TimedOut => "timed_out",
+            StageEnd::Cancelled => "cancelled",
+            StageEnd::OutOfMemory => "out_of_memory",
+        }
     }
 }
 
@@ -218,7 +230,35 @@ impl<S: Sandbox, C: Future<Output = ()>> Job<'_, S, C> {
         Ok(self.exited(Stage::Building, end, started))
     }
 
+    /// Runs one step in the container, in a `stage` span that records how it ended.
     async fn stage(
+        &mut self,
+        step: Step,
+        stdin: Option<Vec<u8>>,
+        limit: Duration,
+    ) -> std::io::Result<StageEnd> {
+        // Named by step in the trace (`otel.name`), so a run's stages read apart at a glance.
+        let span = tracing::info_span!(
+            "stage",
+            otel.name = format!("stage {step:?}"),
+            ?step,
+            end = Empty,
+            code = Empty
+        );
+        let end = self
+            .run_stage(step, stdin, limit)
+            .instrument(span.clone())
+            .await;
+        if let Ok(end) = &end {
+            span.record("end", end.name());
+            if let StageEnd::Exited(Some(code)) = end {
+                span.record("code", code);
+            }
+        }
+        end
+    }
+
+    async fn run_stage(
         &mut self,
         step: Step,
         stdin: Option<Vec<u8>>,

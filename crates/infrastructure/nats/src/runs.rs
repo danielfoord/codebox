@@ -10,7 +10,9 @@ use codebox_application::ports::{EnqueueError, PortError, RunCancellation, RunEv
 use codebox_domain::{RunEvent, RunId, RunRequest};
 use futures::{Stream, StreamExt};
 
-use super::{JOB_MAX_AGE, JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject};
+use super::{
+    JOB_MAX_AGE, JOBS_SUBJECT, cancel_subject, ensure_streams, events_subject, trace_context,
+};
 
 /// How long a follower waits for a run to finish: the longest it can sit in the queue, plus the
 /// longest a runner can spend on it, plus slack. A run silent for that long is reported as lost.
@@ -77,6 +79,8 @@ impl RunQueue for Runs {
         let mut headers = async_nats::HeaderMap::new();
         // Deduplicates a retried publish within the stream's duplicate window.
         headers.insert(async_nats::header::NATS_MESSAGE_ID, request.run_id.as_str());
+        // The runner's job span continues this request's trace.
+        trace_context::inject(&mut headers);
         let payload = serde_json::to_vec(request).expect("run requests always serialize");
         let queued = async {
             self.js

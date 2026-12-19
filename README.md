@@ -17,14 +17,14 @@ Work is tracked as epics + sub-issues on the [project board](https://github.com/
 
 ## Local development
 
-Prerequisites: [devbox](https://www.jetify.com/devbox) (provides Rust, Node, go-task, mprocs) and Docker (Docker Desktop or OrbStack) for local infrastructure (`compose.yaml`: Postgres 19, NATS, the sandbox runner).
+Prerequisites: [devbox](https://www.jetify.com/devbox) (provides Rust, Node, go-task, mprocs) and Docker (Docker Desktop or OrbStack) for local infrastructure (`compose.yaml`: Postgres 19, NATS, Jaeger, the sandbox runner).
 
 ```sh
 devbox shell
 task dev          # the whole stack in mprocs: Postgres, NATS, runner, server, queue worker, Vite → http://127.0.0.1:8000
 ```
 
-The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps, the sandbox image; the first image build takes a few minutes). Every run starts Postgres and NATS and applies pending migrations before the panes start. Quit mprocs with `q` to stop everything, containers included.
+The first `task dev` also sets up whatever is missing (Laravel CLI, `app/.env` with a key, npm deps, the sandbox image; the first image build takes a few minutes). Every run starts Postgres, NATS and Jaeger and applies pending migrations before the panes start. Quit mprocs with `q` to stop everything, containers included. Traces from the server and the runner show up in Jaeger at http://127.0.0.1:16686.
 
 Other tasks (`task --list` shows all):
 
@@ -35,7 +35,7 @@ Other tasks (`task --list` shows all):
 | `task e2e` | End-to-end tests in Google Chrome against the whole stack (`app/e2e/`); reuses a running `task dev` |
 | `task fix` | Auto-format Rust and frontend code |
 | `task migrate` | Run pending migrations |
-| `task infra:up` / `task db:down` | Start / stop local infra containers: Postgres, NATS (data is kept in a volume) |
+| `task infra:up` / `task db:down` | Start / stop local infra containers: Postgres, NATS, Jaeger (database data is kept in a volume) |
 | `task db:reset` | Delete the database volume, recreate and migrate |
 | `task db:psql` | psql into the local database |
 
